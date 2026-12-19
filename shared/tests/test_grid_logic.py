@@ -760,6 +760,16 @@ def test_header_highlight_scattered_lights_touched_axes():
     assert rows == frozenset({0, 2})
 
 
+def test_header_highlight_for_selection_accepts_generator():
+    from phonology_shared.editor.grid import header_highlight_for_selection
+
+    cols, rows = header_highlight_for_selection(
+        ((r, c) for r, c in [(0, 1), (2, 1)]), num_rows=4, num_cols=4
+    )
+    assert cols == frozenset({1})
+    assert rows == frozenset({0, 2})
+
+
 def test_grid_to_inventory_reconciles_stale_contour_metadata():
     """Editing a contour segment's onset cell or deleting a segment /
     feature must prune the matching stale entries from

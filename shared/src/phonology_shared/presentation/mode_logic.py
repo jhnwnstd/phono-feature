@@ -16,7 +16,7 @@ state math through this module.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import TYPE_CHECKING
@@ -165,12 +165,13 @@ INVENTORY_LOADED_TEMPLATE: str = (
 def inventory_loaded_message(
     *, name: str, n_segments: int, n_features: int
 ) -> str:
-    """Status-bar text after a successful inventory load. Both UIs
-    render identical wording from
-    :py:data:`INVENTORY_LOADED_TEMPLATE`.
+    """Status-bar text after a successful inventory load. Uses
+    :py:func:`plural_s` so singular counts read ``"1 segment"`` /
+    ``"1 feature"`` rather than ``"1 segments"``.
     """
-    return INVENTORY_LOADED_TEMPLATE.format(
-        name=name, n_segments=n_segments, n_features=n_features
+    return (
+        f"{name}: {n_segments} segment{plural_s(n_segments)} × "
+        f"{n_features} feature{plural_s(n_features)}"
     )
 
 
@@ -304,6 +305,7 @@ def inventory_cap_status(
     segments: Mapping[str, Mapping[str, str]],
     *,
     normalized: Mapping[str, dict[str, str]] | None = None,
+    sequences: Mapping[str, Mapping[str, Sequence[str]]] | None = None,
 ) -> InventoryCapStatus:
     """Build the live cap-counter view model for an editor grid.
 
@@ -315,11 +317,12 @@ def inventory_cap_status(
     disagree about which side a segment falls on, tone letters
     included (counted toward the total, never toward the consonant
     cap). Cheap to recompute on each grid mutation at the capped
-    inventory sizes (<=180 segments). ``normalized`` forwards
-    pre-normalized bundles when the caller already holds them.
+    inventory sizes (<=180 segments). ``normalized`` and
+    ``sequences`` forward pre-normalized bundles and canonical-keyed
+    value sequences when the caller already holds them.
     """
     n_vowels, n_consonants, n_total = count_segment_classes(
-        segments, normalized=normalized
+        segments, normalized=normalized, sequences=sequences
     )
     pairs = (
         (n_vowels, MAX_VOWELS),

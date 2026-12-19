@@ -896,8 +896,10 @@ class MainWindow(QMainWindow):
         if not self._did_first_show:
             self._did_first_show = True
             QTimer.singleShot(0, self._geom.ensure_visible_on_screen)
-            if not self._geom.has_saved_splitter:
-                QTimer.singleShot(0, self._geom.fit_to_content)
+            # Always refit pane minimums post-show even when saved
+            # splitter state was restored; otherwise minimums stay at
+            # the constructor defaults (200/200) until the first swap.
+            QTimer.singleShot(0, self._geom.fit_to_content)
 
     def moveEvent(self, event: QMoveEvent | None) -> None:
         """Forward to the geometry controller so it can update its
@@ -989,18 +991,18 @@ class MainWindow(QMainWindow):
             self._set_mode(Mode(saved_mode))
 
     def closeEvent(self, event: QCloseEvent | None) -> None:
+        # Let a visible editor prompt for unsaved changes BEFORE
+        # stopping timers so a cancelled close preserves any pending
+        # analysis refresh.
+        if not self._dialogs.try_close_editor():
+            if event is not None:
+                event.ignore()
+            return
         # Stop pending timers before any Qt teardown. A click ~100 ms
         # before close otherwise leaves the debounce timer armed; its
         # slot then fires on a half-destroyed window. Calling stop()
         # is safe even if the timer is not active.
         self._debounce.stop()
-        # Let a visible editor prompt for unsaved changes. Without this,
-        # Qt parent-child cleanup destroys it without firing its
-        # closeEvent and unsaved edits are silently dropped.
-        if not self._dialogs.try_close_editor():
-            if event is not None:
-                event.ignore()
-            return
         self._settings.remove("geometry")
         if self.isMaximized() or self.isFullScreen():
             normal = self.normalGeometry()
@@ -1989,6 +1991,9 @@ class MainWindow(QMainWindow):
             self._mode_ctrl.apply_row_interactivity()
             self._mode_ctrl.restore_feature_selection(saved_query)
             self._run_pending_update()
+        # Wildcard mode can surface extra feature rows, so refit pane
+        # minimums after rebuilding.
+        self._geom.fit_to_content()
 
     def _analysis_spec_rows_per_col(self) -> int:
         """How many minimal-spec rows the Class tab shows before it must
@@ -2049,7 +2054,10 @@ class MainWindow(QMainWindow):
             seg_state = seg_states.get(seg, seg_default)
             for btn in btns:
                 btn.set_state(seg_state)
-        self._apply_analysis_tabs(summary["analysis_tabs"])
+        self._apply_analysis_tabs(
+            summary["analysis_tabs"],
+            has_selection=bool(self._selected_segments),
+        )
 
     def _update_feat_to_seg(self) -> None:
         """Apply the FEAT-mode summary to the panels. Like
@@ -2070,7 +2078,10 @@ class MainWindow(QMainWindow):
             state = seg_states.get(seg, seg_default)
             for btn in btns:
                 btn.set_state(state)
-        self._apply_analysis_tabs(summary["analysis_tabs"])
+        self._apply_analysis_tabs(
+            summary["analysis_tabs"],
+            has_selection=bool(self._selected_features),
+        )
 
     def _on_analysis_copied(self, message: str) -> None:
         self.status.showMessage(message, 2500)
@@ -2101,7 +2112,9 @@ class MainWindow(QMainWindow):
             self._mode_ctrl.restore_feature_selection()
         self._run_pending_update()
 
-    def _apply_analysis_tabs(self, tabs: AnalysisTabsPayload) -> None:
+    def _apply_analysis_tabs(
+        self, tabs: AnalysisTabsPayload, *, has_selection: bool = False
+    ) -> None:
         """Unpack ``analysis_tabs`` into ``AnalysisPanel.set_sections``.
         Manual unpack because ``"class"`` is a Python keyword and can't
         ride ``**tabs``.
@@ -2112,6 +2125,7 @@ class MainWindow(QMainWindow):
             tabs["contrasts"],
             contrasts_enabled=tabs["contrasts_enabled"],
             class_state=tabs["class_state"],
+            has_selection=has_selection,
         )
 
     def _clear_then_activate(self, mode: Mode) -> None:

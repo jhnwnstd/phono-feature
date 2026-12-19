@@ -546,6 +546,7 @@ function wireAnalysisResizer() {
     else syncAria();
 
     let dragging = false;
+    let moved = false;
     let dragStartY = 0;
     let dragStartH = 0;
 
@@ -553,6 +554,7 @@ function wireAnalysisResizer() {
         if (ev.button !== 0 && ev.pointerType === "mouse") return;
         ev.preventDefault();
         dragging = true;
+        moved = false;
         dragStartY = ev.clientY;
         dragStartH = pane.getBoundingClientRect().height;
         handle.dataset.dragging = "true";
@@ -566,6 +568,7 @@ function wireAnalysisResizer() {
 
     handle.addEventListener("pointermove", (ev) => {
         if (!dragging) return;
+        if (ev.clientY !== dragStartY) moved = true;
         applyHeight(dragStartH + (dragStartY - ev.clientY));
     });
 
@@ -584,9 +587,14 @@ function wireAnalysisResizer() {
                 /* already released */
             }
         }
-        _writeStoredAnalysisHeight(clamp(pane.getBoundingClientRect().height));
+        if (moved) {
+            _writeStoredAnalysisHeight(
+                clamp(pane.getBoundingClientRect().height),
+            );
+            notifyLayout();
+        }
+        moved = false;
         syncAria();
-        notifyLayout();
     };
     handle.addEventListener("pointerup", endDrag);
     handle.addEventListener("pointercancel", endDrag);
@@ -677,10 +685,23 @@ export function registerServiceWorker() {
  *  windows (the Vowels chart title is wired at chart-build time in
  *  _buildVowelChart) plus the window's Close button. */
 export function wireHelp() {
-    nodes.segTitle.title = "How to read the segment displays";
-    nodes.segTitle.addEventListener("click", () => showHelp("segments"));
-    nodes.featTitle.title = "How to read and query features";
-    nodes.featTitle.addEventListener("click", () => showHelp("features"));
+    const wireHelpTitle = (el, title, topic) => {
+        el.title = title;
+        el.addEventListener("click", () => showHelp(topic));
+        el.addEventListener("keydown", (ev) => {
+            if (ev.key === "Enter" || ev.key === " ") {
+                ev.preventDefault();
+                ev.stopPropagation();
+                showHelp(topic);
+            }
+        });
+    };
+    wireHelpTitle(
+        nodes.segTitle, "How to read the segment displays", "segments",
+    );
+    wireHelpTitle(
+        nodes.featTitle, "How to read and query features", "features",
+    );
     nodes.helpDialogClose.addEventListener("click", () =>
         closeDialog(nodes.helpDialog));
     nodes.sourceDialogClose.addEventListener("click", () =>

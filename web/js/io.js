@@ -12,6 +12,7 @@ import {
 } from "./editor.js";
 import {
     STATUS_KIND,
+    bridgeErrorIssues,
     bridgeErrorMessage,
     callBridge,
     nodes,
@@ -342,9 +343,9 @@ export function wireSetupDialog() {
                 refreshEditorFromCurrent();
             }
         } catch (e) {
-            errorBox.textContent = bridgeErrorMessage(
+            errorBox.textContent = bridgeErrorIssues(
                 e, "Could not create inventory.",
-            );
+            ).join("\n");
         }
     });
 
@@ -824,9 +825,9 @@ export function wirePhoiblePicker() {
                 refreshEditorFromCurrent();
             }
         } catch (e) {
-            errorBox.textContent = bridgeErrorMessage(
+            errorBox.textContent = bridgeErrorIssues(
                 e, "Could not load inventory.",
-            );
+            ).join("\n");
         }
     });
 }

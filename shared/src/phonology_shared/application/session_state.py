@@ -103,9 +103,11 @@ class SessionState:
         """Set one feature in the query, or clear it when ``value`` is a
         cleared-cell sentinel (``""`` / ``"0"``).
 
-        Clearing on ``"0"`` matches the strict query rule where an
-        unspecified cell carries no constraint, so the query holds only
-        explicit plus and minus values. Returns whether the query
+        Clearing on ``"0"`` removes the feature from the query dict so
+        unspecified cells are treated as unconstrained (in wildcard
+        mode ``"0"`` carries no constraint; in strict mode an explicit
+        ``"0"`` query requires an unspecified segment and is issued
+        separately from cleared cells). Returns whether the query
         changed so a caller can skip a no-op re-render.
         """
         if value in _CLEARED_FEATURE_VALUES:

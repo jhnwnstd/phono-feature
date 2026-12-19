@@ -1952,11 +1952,19 @@ def write_service_worker() -> None:
         precache.append(f"./{rel}")
     precache = sorted(set(precache))
 
-    # Hash the precache list: any change to the shipped file set
-    # bumps the build id, which renames the cache and triggers the
-    # SW's activate-time old-cache cleanup.
+    # Hash the precache paths together with their file contents so
+    # changing any shipped file (including unhashed ones like LICENSE
+    # or NOTICE) bumps the build id, renames the cache, and triggers
+    # the SW's activate-time old-cache cleanup.
+    digest_pairs: list[tuple[str, str]] = []
+    for entry in precache:
+        rel = entry.removeprefix("./")
+        if not rel:
+            continue
+        file_hash = hashlib.sha256((DIST / rel).read_bytes()).hexdigest()
+        digest_pairs.append((rel, file_hash))
     build_id = hashlib.sha256(
-        json.dumps(precache).encode(),
+        json.dumps(digest_pairs).encode(),
     ).hexdigest()[:10]
 
     sw_text = template.replace('"__BUILD_ID__"', json.dumps(build_id))

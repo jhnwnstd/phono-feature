@@ -4,9 +4,9 @@
  * Service worker.
  *
  * BUILD_ID and PRECACHE are stamped in by web/scripts/build.py.
- * BUILD_ID is a hash of the precache list; any change in the
- * shipped file set bumps it, so a new build gets a new cache name
- * and the activate handler garbage-collects the old ones.
+ * BUILD_ID is a hash of the precache paths and file contents; any
+ * change in the shipped files bumps it, so a new build gets a new
+ * cache name and the activate handler garbage-collects the old ones.
  *
  * Caching strategy:
  *
@@ -37,7 +37,11 @@ const PYODIDE_ORIGIN = "https://cdn.jsdelivr.net";
 
 self.addEventListener("install", (event) => {
     event.waitUntil(
-        caches.open(CACHE_NAME).then((cache) => cache.addAll(PRECACHE)),
+        caches.open(CACHE_NAME).then((cache) =>
+            cache.addAll(
+                PRECACHE.map((u) => new Request(u, { cache: "reload" })),
+            )
+        ),
     );
 });
 

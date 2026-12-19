@@ -13,10 +13,10 @@ pane.
 
 from __future__ import annotations
 
-from functools import partial
 import json
 import os
 import time
+from functools import partial
 from typing import TYPE_CHECKING
 
 from PyQt6 import sip
@@ -92,7 +92,7 @@ def _read_metadata_name(path: str) -> str | None:
     try:
         with open(path, encoding="utf-8-sig") as fh:
             raw = json.load(fh)
-    except (OSError, json.JSONDecodeError):
+    except (OSError, ValueError):
         return None
     if not isinstance(raw, dict):
         return None
@@ -314,8 +314,21 @@ class InventoryDirController:
 
     def clear_current_path(self) -> None:
         """Forget the on-disk path, e.g. after a PHOIBLE swap that has
-        no backing file."""
+        no backing file, and stop watching it."""
+        if self._path:
+            if self._path in self._watcher.files():
+                self._watcher.removePath(self._path)
+            old_dir = os.path.dirname(os.path.abspath(self._path))
+            bundled_dir = os.path.normpath(
+                os.path.abspath(self.get_inventories_dir())
+            )
+            if (
+                old_dir != bundled_dir
+                and old_dir in self._watcher.directories()
+            ):
+                self._watcher.removePath(old_dir)
         self._path = None
+        self._reload_timer.stop()
 
     def register_loaded_path(self, path: str) -> None:
         """Wire watcher, dropdown, and settings for a newly-loaded
@@ -408,25 +421,19 @@ class InventoryDirController:
         in the directory) so the viewer doesn't sit on a dangling
         reference.
         """
-        # Cancel any pending file-watcher debounce. If we're about
-        # to load synchronously (fallback after delete) or re-arm
-        # the watcher ourselves below, letting an earlier 600 ms
-        # timer also fire would reload the file twice. The two
-        # paths that need it (re-arm at the bottom, fallback load)
-        # re-start it explicitly when appropriate.
-        self._reload_timer.stop()
         if os.path.normpath(directory) == self.get_inventories_dir():
             self.populate_dropdown()
         if not self._path:
             return
         if not os.path.isfile(self._path):
             # Current inventory was deleted under us (most often
-            # via Editor Delete). Pick a fallback so the viewer
-            # doesn't continue showing stale data with a
-            # missing-file path. pick_fallback_after_delete prefers
-            # an MRU neighbour; if none survives, it picks the
-            # first file in the inventories dir; if none of those
-            # either, returns None and we clear current_path.
+            # via Editor Delete). Stop any pending auto-reload before
+            # falling back synchronously so it can't fire after the
+            # path changes. pick_fallback_after_delete prefers an MRU
+            # neighbour; if none survives, it picks the first file in
+            # the inventories dir; if none of those either, returns
+            # None and we clear current_path.
+            self._reload_timer.stop()
             deleted = self._path
             fname = os.path.basename(deleted)
             _log.info("current inventory deleted on disk: %s", fname)

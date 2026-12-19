@@ -537,12 +537,6 @@ class GeometryController:
             feat_content_w=feat_need_w,
         )
         self._hsplit.setSizes([seg_w, feat_w])
-        # Notify the seg-pane internals (vowel chart sizing,
-        # stack-vs-side-by-side) that the seg width changed. The
-        # method is defined unconditionally on MainWindow; calling it
-        # directly is offensive coding, so a future rename trips mypy
-        # immediately rather than silently via a getattr fallback.
-        self._w._on_seg_pane_width_changed(seg_w)
         total = self._vsplit.height()
         if total > 0:
             top_h = layout.top_pane_height(top_need_h, total)

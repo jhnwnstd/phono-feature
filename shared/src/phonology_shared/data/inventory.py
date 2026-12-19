@@ -175,6 +175,7 @@ class _IssueCodes:
     SEQUENCE_OVER_CAP = "sequences.over_cap"
     SEQUENCE_VALUE_INVALID = "sequences.value_invalid"
     SEQUENCE_FEATURE_COLLISION = "sequences.feature_key_collision"
+    SEQUENCE_ONSET_MISMATCH = "sequences.onset_mismatch"
     SECONDARY_NOT_OBJECT = "secondary.not_object"
     SECONDARY_BUNDLE_NOT_OBJECT = "secondary.bundle_not_object"
     SECONDARY_KEY_COLLISION = "secondary.key_canonical_collision"
@@ -566,6 +567,8 @@ def parse_inventory_json_text(text: str, source: str) -> Any:
         raise ValidationError(
             (f"{source}: invalid JSON ({e.msg} on line {e.lineno})",)
         ) from e
+    except ValueError as e:
+        raise ValidationError((f"{source}: invalid JSON ({e})",)) from e
 
 
 # On-disk format version. Bumped when the shape changes in a way old
@@ -955,7 +958,7 @@ class Inventory:
             final = secondary.get(segment)
             if isinstance(final, Mapping):
                 for feat, fval in final.items():
-                    onset = result.get(feat, (str(fval),))[0]
+                    onset = result.get(feat, ("0",))[0]
                     if str(fval) != onset:
                         result[feat] = (onset, str(fval))
         return result

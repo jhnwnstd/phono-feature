@@ -32,26 +32,55 @@ import threading
 from phonology_shared.editor.providers import FeatureProvider
 
 
-@functools.lru_cache(maxsize=1)
-def _panphon_instance() -> FeatureProvider | None:
-    """Lazily construct (and cache) the PanPhon provider.
+class _LockedPanPhonCache:
+    """Thread-safe single-entry cache for the PanPhon provider.
 
-    First call pays the ~2 s panphon-data-load cost; subsequent calls
-    return the same instance in O(1). Returns ``None`` when the optional
-    ``panphon`` package is not installed, so a desktop install without the
-    extra stays fully functional.
-
-    The provider holds no per-inventory state, so sharing one instance
-    across every dialog open is safe; ``generate(...)`` is read-only
-    against ``self._ft``.
+    ``functools.lru_cache`` does not hold its lock across the wrapped
+    builder call, so concurrent first calls (e.g. startup prewarm and
+    an immediate Editor New click) would construct the ~2 s table
+    twice. Guarding misses with a dedicated lock serialises the build
+    while preserving ``cache_clear`` / ``cache_info``.
     """
-    if importlib.util.find_spec("panphon") is None:
-        return None
-    from phonology_features.providers.panphon_provider import (
-        PanPhonFeatureProvider,
-    )
 
-    return PanPhonFeatureProvider()
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._cached = functools.lru_cache(maxsize=1)(self._build)
+
+    @staticmethod
+    def _build() -> FeatureProvider | None:
+        if importlib.util.find_spec("panphon") is None:
+            return None
+        from phonology_features.providers.panphon_provider import (
+            PanPhonFeatureProvider,
+        )
+
+        return PanPhonFeatureProvider()
+
+    def __call__(self) -> FeatureProvider | None:
+        """Lazily construct (and cache) the PanPhon provider.
+
+        First call pays the ~2 s panphon-data-load cost; subsequent
+        calls return the same instance in O(1). Returns ``None`` when
+        the optional ``panphon`` package is not installed.
+
+        The provider holds no per-inventory state, so sharing one
+        instance across every dialog open is safe; ``generate(...)``
+        is read-only against ``self._ft``.
+        """
+        if self._cached.cache_info().currsize > 0:
+            return self._cached()
+        with self._lock:
+            return self._cached()
+
+    def cache_clear(self) -> None:
+        with self._lock:
+            self._cached.cache_clear()
+
+    def cache_info(self) -> functools._CacheInfo:
+        return self._cached.cache_info()
+
+
+_panphon_instance = _LockedPanPhonCache()
 
 
 def available_providers() -> list[FeatureProvider]:
@@ -77,11 +106,12 @@ def prewarm_in_background() -> None:
     dialog; the first click then completes in microseconds like every
     subsequent one.
 
-    Thread-safe by virtue of :py:func:`functools.lru_cache`'s internal
-    lock: if the user clicks New before the background thread completes,
-    the UI thread blocks on the same lock and receives the eventual result
-    (no duplicate construction). If the user never opens the Editor, the
-    daemon thread quietly finishes its work and exits with the process.
+    Thread-safe via ``_LockedPanPhonCache``'s dedicated lock: if the
+    user clicks New before the background thread completes, the UI
+    thread blocks on the same lock and receives the eventual result
+    (no duplicate construction). If the user never opens the Editor,
+    the daemon thread quietly finishes its work and exits with the
+    process.
 
     Idempotent: subsequent calls return immediately because the cache is
     already populated.

@@ -52,7 +52,10 @@ function downloadCurrentInventory() {
         setTimeout(() => URL.revokeObjectURL(url), 0);
         return true;
     } catch (e) {
-        setStatus(`Download failed: ${e.message}`, STATUS_KIND.error);
+        setStatus(
+            `Download failed: ${bridgeErrorMessage(e, "download failed")}`,
+            STATUS_KIND.error,
+        );
         return false;
     }
 }
@@ -70,6 +73,7 @@ export const editorState = {
     open: false,
     name: "",
     source: "",           // metadata.source (verbatim; normalized on save)
+    metadata: {},         // contour metadata (segment_sequences / segment_secondary)
     features: [],
     segments: [],
     cells: [],
@@ -330,6 +334,7 @@ export function refreshEditorFromCurrent() {
     }
     editorState.name = snapshot.name;
     editorState.source = snapshot.source || "";
+    editorState.metadata = _cloneContourMetadata(snapshot.metadata);
     editorState.features = snapshot.features.slice();
     editorState.segments = snapshot.segments.slice();
     editorState.cells = snapshot.cells.map((row) => row.slice());
@@ -891,10 +896,13 @@ function _applyStructural(edit, revert) {
             if (revert) _insertFeatureAt(edit.index, edit.feat, edit.row);
             else _removeFeatureAt(edit.index);
             return true;
-        case "segRename":
-            editorState.segments[edit.index] =
-                revert ? edit.oldName : edit.newName;
+        case "segRename": {
+            const from = revert ? edit.newName : edit.oldName;
+            const to = revert ? edit.oldName : edit.newName;
+            editorState.segments[edit.index] = to;
+            _migrateSegmentMetadata(from, to);
             return true;
+        }
         default:
             return false;
     }
@@ -1340,6 +1348,39 @@ function startSegmentRename(th, c) {
     });
 }
 
+function _cloneContourMetadata(raw) {
+    const out = {};
+    if (!raw || typeof raw !== "object") return out;
+    for (const key of ["segment_sequences", "segment_secondary"]) {
+        if (
+            Object.hasOwn(raw, key)
+            && raw[key]
+            && typeof raw[key] === "object"
+        ) {
+            out[key] = JSON.parse(JSON.stringify(raw[key]));
+        }
+    }
+    return out;
+}
+
+function _migrateSegmentMetadata(oldName, newName) {
+    const meta = editorState.metadata;
+    if (!meta || typeof meta !== "object") return;
+    for (const key of ["segment_sequences", "segment_secondary"]) {
+        const map = meta[key];
+        if (!map || typeof map !== "object") continue;
+        if (!Object.hasOwn(map, oldName)) continue;
+        const value = map[oldName];
+        delete map[oldName];
+        Object.defineProperty(map, newName, {
+            value,
+            writable: true,
+            enumerable: true,
+            configurable: true,
+        });
+    }
+}
+
 function commitSegmentRename(c, oldName, proposed) {
     // No change or empty: restore the header text and leave the model
     // (and undo stack) untouched.
@@ -1363,6 +1404,7 @@ function commitSegmentRename(c, oldName, proposed) {
         return;
     }
     editorState.segments[c] = canonical;
+    _migrateSegmentMetadata(oldName, canonical);
     pushUndoEdit({
         kind: "segRename", index: c, oldName, newName: canonical,
     });
@@ -1523,6 +1565,7 @@ function commitAndDownload() {
             editorState.segments,
             editorState.cells,
             editorState.source,
+            editorState.metadata,
         );
     } catch (e) {
         setEditorStatus(`Save failed: ${bridgeErrorMessage(e, "error")}`);
@@ -1578,6 +1621,7 @@ function refreshEditorCapCounter() {
             editorState.segments,
             editorState.features,
             editorState.cells,
+            editorState.metadata,
         );
     } catch {
         // Bridge not ready (editor opened pre-boot) or a transient

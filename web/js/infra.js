@@ -78,7 +78,6 @@ const NODE_IDS = Object.freeze({
     phoibleCancel: "phoible-cancel",
     phoibleLoad: "phoible-load",
     setupCancel: "setup-cancel",
-    setupCreate: "setup-create",
     editorView: "editor-view",
     editorExitBtn: "editor-exit-btn",
     editorNewBtn: "editor-new-btn",
@@ -271,6 +270,22 @@ export async function fetchInventoryText(file) {
     return text;
 }
 
+// Cache bound Python bridge functions per bridge proxy so attribute lookup
+// does not allocate and leak a fresh PyProxy on every callBridge invocation.
+const _bridgeFnCache = new WeakMap();
+
+function _getBridgeFn(fnName) {
+    let cache = _bridgeFnCache.get(state.bridge);
+    if (!cache) {
+        cache = new Map();
+        _bridgeFnCache.set(state.bridge, cache);
+    }
+    if (cache.has(fnName)) return cache.get(fnName);
+    const fn = state.bridge[fnName];
+    if (typeof fn === "function") cache.set(fnName, fn);
+    return fn;
+}
+
 // Pyodide bridge call. Converts args to PyProxy, result to plain JS,
 // destroys every proxy (PyProxies aren't GC'd, so they leak with click count).
 export function callBridge(fnName, ...args) {
@@ -285,7 +300,8 @@ export function callBridge(fnName, ...args) {
         return p;
     });
     try {
-        const result = state.bridge[fnName](...pyArgs);
+        const fn = _getBridgeFn(fnName);
+        const result = fn(...pyArgs);
         if (result && typeof result.toJs === "function") {
             // Nested finally so result.destroy runs even if toJs throws.
             try {
@@ -315,5 +331,20 @@ export function bridgeErrorMessage(e, fallback) {
     );
     if (m) last = m[1];
     return last || fallback;
+}
+
+// Extract every issue string from a Python ValidationError via
+// ``last_error_issues`` so failed loads and dialogs show all issues
+// rather than only the last line of the traceback.
+export function bridgeErrorIssues(e, fallback) {
+    if (e && e.type === "ValidationError" && state.bridge) {
+        try {
+            const issues = callBridge("last_error_issues");
+            if (Array.isArray(issues) && issues.length > 0) return issues;
+        } catch {
+            /* fall through to traceback-tail parsing */
+        }
+    }
+    return [bridgeErrorMessage(e, fallback)];
 }
 const LOCAL_FETCH_TIMEOUT_MS = 10_000;

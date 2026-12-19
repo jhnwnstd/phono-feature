@@ -275,8 +275,8 @@ VOWEL_CELL_STACK_GAP_PX: int = 1
 # blowing up the vowel space sideways past the aspect ceiling.
 #
 # Lives in ``chart_style`` (not ``cell_boxes``) so the layer 4b shrink
-# solver can consume it without importing ``cell_boxes`` -- which the
-# layer-boundary test forbids. and so ``build.py`` can bake the same
+# solver can consume it without importing ``cell_boxes``, which the
+# layer-boundary test forbids, and so ``build.py`` can bake the same
 # tier values into the web without dragging the chart package in.
 
 #: Horizontal button count at which a pill drops from canonical

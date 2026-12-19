@@ -207,6 +207,7 @@ class AnalysisPanel(QWidget):
         layout.addWidget(self.tabs, 0, 0)
         layout.setRowStretch(0, 1)
         self._class_state: ClassState = ClassState.NEUTRAL
+        self._has_selection: bool = False
         self.apply_theme()
 
     def minimumSizeHint(self) -> QSize:
@@ -258,12 +259,14 @@ class AnalysisPanel(QWidget):
     def _update_copy_enabled(self) -> None:
         edit = self._active_tab_edit()
         has_text = bool(edit is not None and edit.toPlainText().strip())
-        self.copy_btn.setEnabled(has_text)
+        self.copy_btn.setEnabled(self._has_selection and has_text)
 
     def _on_tab_changed(self, _index: int) -> None:
         self._update_copy_enabled()
 
     def _on_copy_clicked(self) -> None:
+        if not self._has_selection:
+            return
         edit = self._active_tab_edit()
         if edit is None:
             return
@@ -288,6 +291,7 @@ class AnalysisPanel(QWidget):
         set_html(self._tab_class, html)
         set_html(self._tab_features, "")
         set_html(self._tab_contrasts, "")
+        self._has_selection = True
         self._apply_class_state(ClassState.NEUTRAL)
         self._update_copy_enabled()
 
@@ -299,16 +303,19 @@ class AnalysisPanel(QWidget):
         *,
         contrasts_enabled: bool = True,
         class_state: str | ClassState = ClassState.NEUTRAL,
+        has_selection: bool = True,
     ) -> None:
         """Push the three tab-body strings from the shared view-model.
         ``contrasts_enabled=False`` greys the Contrasts tab (single-
         segment SEG or any FEAT). If Contrasts was the active tab,
         focus jumps back to Class. ``class_state`` tints the Class
-        tab: natural/not_natural/neutral.
+        tab: natural/not_natural/neutral. ``has_selection=False`` keeps
+        Copy disabled even when placeholder hint text is displayed.
         """
         set_html(self._tab_class, class_html)
         set_html(self._tab_features, features_html)
         set_html(self._tab_contrasts, contrasts_html)
+        self._has_selection = has_selection
         self.tabs.setTabEnabled(self._TAB_CONTRASTS_IDX, contrasts_enabled)
         if (
             not contrasts_enabled
@@ -345,6 +352,7 @@ class AnalysisPanel(QWidget):
             if hasattr(tab, _LAST_HTML_ATTR):
                 delattr(tab, _LAST_HTML_ATTR)
         self._apply_class_state(ClassState.NEUTRAL)
+        self._has_selection = False
         self.tabs.setTabEnabled(self._TAB_CONTRASTS_IDX, True)
         self.tabs.setCurrentIndex(self._TAB_CLASS_IDX)
         self.copy_btn.setEnabled(False)

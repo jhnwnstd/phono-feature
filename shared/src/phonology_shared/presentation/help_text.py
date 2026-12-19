@@ -114,7 +114,7 @@ VOWELS_HELP_HTML: str = (
     "<li>[+centralized] → toward Central.</li>"
     "</ul>"
     "<p><b>Secondary features</b> (length, nasality, rhoticity, "
-    "phonation, tone) keep the same position:</p>"
+    "phonation, pharyngealization, tone) keep the same position:</p>"
     "<ul>"
     "<li>One contrast shares a split capsule (for example, oral/nasal "
     "<i>a / ã</i>).</li>"

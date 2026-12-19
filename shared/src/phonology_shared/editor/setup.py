@@ -13,6 +13,11 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 
+from phonology_shared.data.inventory import (
+    canonicalize_feature_label,
+    canonicalize_segment_label,
+    normalize_feature_key,
+)
 from phonology_shared.data.limits import (
     MAX_FEATURES,
     MAX_NAME_LENGTH,
@@ -267,24 +272,78 @@ def validate_setup(
     segments = infer_split(segments_text)
     features = infer_split(features_text)
 
+    # Canonical collision checks. Catch duplicates and alias/IPA-fold
+    # collisions (e.g. ``syllabic`` vs ``Syllabic``, ASCII ``g`` vs IPA
+    # ``ɡ``) before counting against caps so entering two spellings of
+    # one item produces a clear collision error rather than an
+    # AliasCollisionError downstream in the editor.
+    seen_segs: dict[str, str] = {}
+    reported_seg_dups: set[str] = set()
+    unique_seg_count = 0
+    for seg in segments:
+        canonical = canonicalize_segment_label(seg)
+        if not canonical:
+            continue
+        prior = seen_segs.get(canonical)
+        if prior is not None:
+            if canonical not in reported_seg_dups:
+                reported_seg_dups.add(canonical)
+                if prior == seg:
+                    msg = f"Duplicate segment {seg!r}; remove one."
+                else:
+                    msg = (
+                        f"Segments {prior!r} and {seg!r} are the same "
+                        f"after canonicalization ({canonical!r}); "
+                        f"rename or remove one."
+                    )
+                issues.append(SetupIssue("segments", "duplicate", msg))
+        else:
+            seen_segs[canonical] = seg
+            unique_seg_count += 1
+
+    seen_feats: dict[str, str] = {}
+    reported_feat_dups: set[str] = set()
+    unique_feat_count = 0
+    for feat in features:
+        canonical_feat = canonicalize_feature_label(feat)
+        if not canonical_feat:
+            continue
+        norm_feat = normalize_feature_key(canonical_feat)
+        prior = seen_feats.get(norm_feat)
+        if prior is not None:
+            if norm_feat not in reported_feat_dups:
+                reported_feat_dups.add(norm_feat)
+                if prior == feat:
+                    msg = f"Duplicate feature {feat!r}; remove one."
+                else:
+                    msg = (
+                        f"Features {prior!r} and {feat!r} collide after "
+                        f"normalization to {norm_feat!r}; "
+                        f"rename or remove one."
+                    )
+                issues.append(SetupIssue("features", "duplicate", msg))
+        else:
+            seen_feats[norm_feat] = feat
+            unique_feat_count += 1
+
     if not segments:
         issues.append(SetupIssue("segments", "empty", _MSG_NO_SEGMENTS))
-    elif len(segments) > MAX_SEGMENTS:
+    elif unique_seg_count > MAX_SEGMENTS:
         issues.append(
             SetupIssue(
                 "segments",
                 "over_cap",
-                _over_count("segments", len(segments), MAX_SEGMENTS),
+                _over_count("segments", unique_seg_count, MAX_SEGMENTS),
             )
         )
     if not features:
         issues.append(SetupIssue("features", "empty", _MSG_NO_FEATURES))
-    elif len(features) > MAX_FEATURES:
+    elif unique_feat_count > MAX_FEATURES:
         issues.append(
             SetupIssue(
                 "features",
                 "over_cap",
-                _over_count("features", len(features), MAX_FEATURES),
+                _over_count("features", unique_feat_count, MAX_FEATURES),
             )
         )
 

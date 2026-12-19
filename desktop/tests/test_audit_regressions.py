@@ -99,11 +99,24 @@ def test_save_controller_ignores_stale_gen_and_drains_before_warning(
         "show_warning",
         lambda *a, **kw: events.append("warning"),
     )
-    parent = QWidget()
+
+    class _FakeEditor(QWidget):
+        ctrl: _SaveController
+
+        @property
+        def _dirty(self) -> bool:
+            return self.ctrl.dirty
+
+        @_dirty.setter
+        def _dirty(self, value: bool) -> None:
+            self.ctrl.dirty = value
+
+    parent = _FakeEditor()
     status = QStatusBar()
     ctrl = _SaveController(
         parent, status, snapshot=lambda: MagicMock()  # type: ignore[arg-type]
     )
+    parent.ctrl = ctrl
     ctrl.save_drained.connect(lambda: events.append("drained"))
     try:
         ctrl._save_gen = 2

@@ -66,11 +66,23 @@ def _make_controller(
         def write_atomic(self, _path: str) -> None:
             raise write_atomic_raises
 
-    parent = QWidget()
+    class _FakeEditor(QWidget):
+        ctrl: _SaveController
+
+        @property
+        def _dirty(self) -> bool:
+            return self.ctrl.dirty
+
+        @_dirty.setter
+        def _dirty(self, value: bool) -> None:
+            self.ctrl.dirty = value
+
+    parent = _FakeEditor()
     status = QStatusBar()
     controller = _SaveController(
         parent, status, snapshot=lambda: _ExplodingInventory()  # type: ignore[arg-type]
     )
+    parent.ctrl = controller
     return controller, parent
 
 

@@ -28,8 +28,6 @@ on:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 # Deploys are manual and infrequent. If a second run is started while
 # one is in flight (an accidental double Run workflow), cancel the
@@ -113,8 +111,6 @@ jobs:
       - name: Smoke-test the built site
         run: python web/scripts/smoke.py
 
-      - uses: actions/configure-pages@v6
-
       - uses: actions/upload-pages-artifact@v5
         with:
           path: web/dist
@@ -122,6 +118,9 @@ jobs:
   deploy:
     needs: build
     runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
     # Deploy is just an API call to publish the artifact; 10 min covers
     # the internal 30-poll wait plus one retry below.
     timeout-minutes: 10

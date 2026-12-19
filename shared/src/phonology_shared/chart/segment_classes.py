@@ -27,7 +27,7 @@ caller's expectation built on vowels + consonants alone.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 
 from phonology_shared.chart.consonants import (
     TONES_GROUP_NAME,
@@ -41,6 +41,7 @@ def count_segment_classes(
     inventory: Mapping[str, Mapping[str, str]],
     *,
     normalized: Mapping[str, dict[str, str]] | None = None,
+    sequences: Mapping[str, Mapping[str, Sequence[str]]] | None = None,
 ) -> tuple[int, int, int]:
     """Return ``(n_vowels, n_consonants, n_total)`` for ``inventory``.
 
@@ -59,11 +60,15 @@ def count_segment_classes(
     occupy the inventory and the chart's tone tier and so count
     toward :py:data:`~phonology_shared.data.limits.MAX_SEGMENTS`.
 
-    ``normalized`` optionally carries pre-normalized bundles, same
+    ``normalized`` and ``sequences`` optionally carry pre-normalized
+    bundles and canonical-keyed per-segment value sequences, same
     contract as :py:func:`group_segments`.
     """
     groups = group_segments(
-        inventory, normalized=normalized, place_sorted=False
+        inventory,
+        normalized=normalized,
+        sequences=sequences,
+        place_sorted=False,
     )
     # Count DISTINCT symbols: group_segments is a MULTISET (a consonant
     # that existentially reaches several manner classes appears in each),
@@ -83,6 +88,7 @@ def validate_class_caps(
     inventory: Mapping[str, Mapping[str, str]],
     *,
     normalized: Mapping[str, dict[str, str]] | None = None,
+    sequences: Mapping[str, Mapping[str, Sequence[str]]] | None = None,
 ) -> list[str]:
     """Check the per-class hard caps (``MAX_VOWELS`` /
     ``MAX_CONSONANTS`` from :py:mod:`phonology_shared.data.limits`).
@@ -105,11 +111,12 @@ def validate_class_caps(
     consonants, under the 135 cap, plus 3 tone letters); the display
     surfaces are stress-verified at these counts.
 
-    ``normalized`` optionally carries pre-normalized bundles, same
+    ``normalized`` and ``sequences`` optionally carry pre-normalized
+    bundles and canonical-keyed per-segment value sequences, same
     contract as :py:func:`group_segments`.
     """
     n_vowels, n_consonants, _ = count_segment_classes(
-        inventory, normalized=normalized
+        inventory, normalized=normalized, sequences=sequences
     )
     messages: list[str] = []
     if n_vowels > MAX_VOWELS:

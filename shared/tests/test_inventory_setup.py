@@ -201,6 +201,46 @@ def test_validate_setup_exact_cap_is_accepted():
     assert result.ok
 
 
+def test_validate_setup_rejects_canonical_feature_collision():
+    result = validate_setup("X", "p", "syllabic, Syllabic")
+    assert not result.ok
+    dups = [
+        i
+        for i in result.issues
+        if i.field == "features" and i.code == "duplicate"
+    ]
+    assert len(dups) == 1
+    assert "syllabic" in dups[0].message and "Syllabic" in dups[0].message
+
+
+def test_validate_setup_rejects_canonical_segment_collision():
+    result = validate_setup("X", "g ɡ", "Voice")
+    assert not result.ok
+    dups = [
+        i
+        for i in result.issues
+        if i.field == "segments" and i.code == "duplicate"
+    ]
+    assert len(dups) == 1
+    assert "g" in dups[0].message and "ɡ" in dups[0].message
+
+
+def test_validate_setup_checks_cap_after_dedup():
+    """At-cap unique items plus one duplicate reports duplicate only,
+    not a spurious over_cap error."""
+    from phonology_shared.data.limits import MAX_FEATURES, MAX_SEGMENTS
+
+    segs = " ".join([f"s{i}" for i in range(MAX_SEGMENTS)] + ["s0"])
+    feats = " ".join([f"F{i}" for i in range(MAX_FEATURES)] + ["f0"])
+    result = validate_setup("X", segs, feats)
+    assert not result.ok
+    codes = {(i.field, i.code) for i in result.issues}
+    assert ("segments", "duplicate") in codes
+    assert ("features", "duplicate") in codes
+    assert ("segments", "over_cap") not in codes
+    assert ("features", "over_cap") not in codes
+
+
 # Defaults and presets
 
 

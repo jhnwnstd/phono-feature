@@ -15,7 +15,12 @@
 import "./js/env.js";
 import { bootPyodide } from "./js/boot.js";
 import { wireEditor, wireLabelPrompt } from "./js/editor.js";
-import { initNodes, mark, setLoadingStatus } from "./js/infra.js";
+import {
+    bridgeErrorMessage,
+    initNodes,
+    mark,
+    setLoadingStatus,
+} from "./js/infra.js";
 import {
     applyBootstrap,
     prewarmCommonAnalyses,
@@ -100,8 +105,10 @@ async function main() {
         // worker migration would let it also happen during idle.
         schedulePhoiblePrefetch();
     } catch (e) {
-            console.error(e);
-        setLoadingStatus(`Failed to load: ${e.message}`);
+        console.error(e);
+        setLoadingStatus(
+            `Failed to load: ${bridgeErrorMessage(e, "unexpected error")}`,
+        );
     }
 }
 

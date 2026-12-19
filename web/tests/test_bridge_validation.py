@@ -327,3 +327,99 @@ def test_json_for_script_escapes_closing_tag() -> None:
     assert "</script>" not in out
     assert "<" not in out
     assert json.loads(out) == {"x": "</script><!--"}
+
+
+def test_last_error_issues_returns_and_clears_validation_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import sys
+
+    err = ValidationError(("issue one", "issue two"))
+    monkeypatch.setattr(sys, "last_exc", err, raising=False)
+    assert bridge.last_error_issues() == ["issue one", "issue two"]
+    assert bridge.last_error_issues() == []
+
+    monkeypatch.setattr(sys, "last_exc", ValueError("nope"), raising=False)
+    assert bridge.last_error_issues() == []
+
+
+@pytest.mark.parametrize(
+    "bad_rows",
+    [-3, 0, True, False, 1.5, float("nan"), float("inf")],
+)
+def test_analyze_segments_rejects_invalid_rows_per_column(
+    bad_rows: object,
+) -> None:
+    with pytest.raises(ValidationError, match="rows_per_column"):
+        bridge.analyze_segments(["p"], bad_rows)  # type: ignore[arg-type]
+
+
+def test_bridge_none_args_raise_validation_error() -> None:
+    cases: list[tuple[str, tuple[object, ...]]] = [
+        ("load_inventory_json", (None,)),
+        ("load_inventory_json_status_only", (None,)),
+        ("preview_provider_features", ("PanPhon", None)),
+        ("phoible_load_data", (None,)),
+        ("phoible_search_languages", ("en", None)),
+        ("phoible_list_inventories", (None,)),
+        ("create_new_inventory", (None, "p", "Voice")),
+        ("create_new_inventory", ("n", None, "Voice")),
+        ("create_new_inventory", ("n", "p", None)),
+        ("validate_segment_label", (None, [])),
+        ("validate_segment_label", ("p", None)),
+        ("validate_feature_label", (None, [])),
+        ("validate_feature_label", ("f", None)),
+        ("get_mode_status_text", (None,)),
+        ("plan_segment_layout", (None, [], [], 100, 100, None, 40)),
+        ("best_segment_n_cols_for_groups", (None, 4)),
+        ("best_segment_n_cols_for_groups", ([3], None)),
+        ("validation_report_html", (None,)),
+    ]
+    for name, args in cases:
+        with pytest.raises(ValidationError):
+            getattr(bridge, name)(*args)
+
+
+def test_commit_inventory_from_grid_updates_contour_metadata() -> None:
+    raw = {
+        "name": "contour-test",
+        "features": ["syllabic", "high"],
+        "segments": {
+            "aɪ̯": {"syllabic": "+", "high": "-"},
+            "p": {"syllabic": "-", "high": "0"},
+        },
+        "metadata": {
+            "segment_sequences": {"aɪ̯": {"high": ["-", "+"]}},
+            "segment_secondary": {"aɪ̯": {"high": "+"}},
+        },
+    }
+    inv = Inventory.parse(raw)
+    bridge._engine = FeatureEngine(inv)
+    bridge._inventory_name = inv.name
+    grid = bridge.get_grid_state()
+    assert grid["metadata"]["segment_sequences"] == {
+        "aɪ̯": {"high": ["-", "+"]}
+    }
+    assert grid["metadata"]["segment_secondary"] == {"aɪ̯": {"high": "+"}}
+
+    new_segments = ["aj", "p"]
+    new_meta = {
+        "segment_sequences": {"aj": {"high": ["-", "+"]}},
+        "segment_secondary": {"aj": {"high": "+"}},
+    }
+    bridge.commit_inventory_from_grid(
+        grid["name"],
+        grid["features"],
+        new_segments,
+        grid["cells"],
+        grid["source"],
+        new_meta,
+    )
+    assert bridge._engine.inventory.metadata["segment_sequences"] == {
+        "aj": {"high": ("-", "+")}
+    }
+    assert "aɪ̯" not in bridge._engine.inventory.metadata["segment_secondary"]
+    assert (
+        bridge._engine.inventory.metadata["segment_secondary"]["aj"]["high"]
+        == "+"
+    )

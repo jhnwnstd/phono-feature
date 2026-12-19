@@ -48,7 +48,6 @@ _log = logging.getLogger(__name__)
 _EMPTY_BUNDLE: Mapping[str, str] = MappingProxyType({})
 
 _BUNDLE_CACHE_MAXSIZE = 512
-_DEFAULT_MAX_BUNDLE_NODES = 200_000
 
 
 class MatchMode(StrEnum):
@@ -182,13 +181,11 @@ class NaturalClassCompletion:
     * ``"one_minimal_completion"``: :py:attr:`additions` has one
       element (the unique minimum addition set);
       :py:attr:`selected_minimal_bundles` is empty.
-    * ``"multiple_minimal_completions"``: reserved. Under strict
-      bundle semantics the minimum addition set is provably unique
-      (see the algorithm docstring), so the present solver never
-      emits this status. The value stays on the Literal and the
-      outer-tuple shape on :py:attr:`additions` stays general so a
-      future, more permissive solver could populate multiple
-      distinct minimum addition sets without a breaking change.
+    * ``"multiple_minimal_completions"``: reserved. The present
+      intersection-based solver always returns a single valid
+      containing class and never emits this status, so the outer-tuple
+      shape on :py:attr:`additions` stays general for a future solver
+      that enumerates multiple distinct minimum addition sets.
 
     The universal class (whole inventory, empty bundle) is always
     a valid containing natural class, so :py:attr:`additions` is
@@ -553,7 +550,11 @@ class FeatureEngine:
         out: dict[str, dict[str, tuple[str, ...]]] = {}
         for seg in segments:
             out[seg] = {
-                canonical.get(f, normalize_feature_key(f)): tier
+                (
+                    canonical[f]
+                    if f in canonical
+                    else normalize_feature_key(f)
+                ): tier
                 for f, tier in raw[seg].items()
             }
         return out
@@ -629,7 +630,6 @@ class FeatureEngine:
         *,
         mode: MatchMode = MatchMode.STRICT,
         max_bundles: int = 10_000,
-        max_nodes: int = _DEFAULT_MAX_BUNDLE_NODES,
     ) -> tuple[Mapping[str, str], ...]:
         """Every minimal feature bundle that characterises ``segments``.
 
@@ -678,7 +678,7 @@ class FeatureEngine:
         cache_key = (selected, mode)
         cached = self._bundle_cache_get(cache_key)
         if cached is not None:
-            return cached
+            return cached[:max_bundles]
         outside_set = all_segments - selected
         if not outside_set:
             universal = (_EMPTY_BUNDLE,)
@@ -788,130 +788,77 @@ class FeatureEngine:
             else:
                 conflict_mask[i] |= 1 << other
                 conflict_mask[other] |= 1 << i
-        all_remaining = [0] * (n + 1)
-        for i in range(n - 1, -1, -1):
-            all_remaining[i] = all_remaining[i + 1] | (1 << i)
 
-        results: list[dict[str, str]] = []
-        nodes_visited = 0
-        budget_exceeded = False
+        # Iterative deepening by exact bundle size, branching on the
+        # uncovered excluder with the fewest remaining options and
+        # applying exact ordered bans (``allowed &= ~b`` after each
+        # branch). Guarantees every returned bundle is truly
+        # minimum-size even when ``max_bundles`` stops the search
+        # early, without a heuristic node truncation budget.
+        found: list[int] = []
 
-        def _bits_to_bundle(bits: int) -> dict[str, str]:
-            return {
-                ordered_pairs[i][0]: ordered_pairs[i][1]
-                for i in range(n)
-                if bits & (1 << i)
-            }
-
-        # Exact unit propagation on singleton excluders before
-        # searching: any constraint covered by only one allowed
-        # candidate MUST be picked in every valid bundle, which bans
-        # its opposite-polarity sibling. Detects unsatisfiable contour
-        # pairs (e.g. outside 'e̞' needing +High and outside 'i' needing
-        # -High) immediately instead of exhausting every branch.
-        forced_bits = 0
-        allowed_start = all_remaining[0]
-        pending = excluder_bits
-        while True:
-            new_forced = 0
-            still_pending: list[int] = []
-            for eb in pending:
-                if eb & forced_bits:
-                    continue
-                opts = eb & allowed_start
-                if not opts:
-                    self._bundle_cache_put(cache_key, ())
-                    return ()
-                if not (opts & (opts - 1)):
-                    new_forced |= opts
-                else:
-                    still_pending.append(eb)
-            pending = still_pending
-            if not new_forced:
-                break
-            bits_to_ban = 0
-            rem = new_forced
-            while rem:
-                lsb = rem & -rem
-                if lsb & ~allowed_start:
-                    self._bundle_cache_put(cache_key, ())
-                    return ()
-                bits_to_ban |= conflict_mask[lsb.bit_length() - 1]
-                rem ^= lsb
-            if (forced_bits | new_forced) & bits_to_ban:
-                self._bundle_cache_put(cache_key, ())
-                return ()
-            forced_bits |= new_forced
-            allowed_start &= ~bits_to_ban
-
-        # Iterative deepening by exact bundle size guarantees every
-        # returned bundle is truly minimum-size even when ``max_bundles``
-        # or ``max_nodes`` stops the search early: strictly smaller
-        # depths are exhausted before a larger depth is explored.
-        def search_at_depth(
-            idx: int,
-            remaining_picks: int,
-            chosen_bits: int,
+        def search(
             uncovered: list[int],
-            allowed_bits: int,
+            allowed: int,
+            chosen: int,
+            budget: int,
         ) -> bool:
-            nonlocal nodes_visited, budget_exceeded
-            nodes_visited += 1
-            if nodes_visited > max_nodes:
-                budget_exceeded = True
-                return False
             if not uncovered:
-                if remaining_picks == 0:
-                    results.append(_bits_to_bundle(chosen_bits))
-                    return len(results) < max_bundles
+                found.append(chosen)
+                return len(found) < max_bundles
+            if budget == 0:
                 return True
-            if remaining_picks == 0 or idx >= n:
-                return True
-            remaining_bits = all_remaining[idx] & allowed_bits
-            if remaining_bits.bit_count() < remaining_picks:
-                return True
+            best = 0
+            best_n = n + 1
             for eb in uncovered:
-                if not (eb & remaining_bits):
-                    return True
-            bit = 1 << idx
-            if allowed_bits & bit:
-                still = [eb for eb in uncovered if not (eb & bit)]
-                if not search_at_depth(
-                    idx + 1,
-                    remaining_picks - 1,
-                    chosen_bits | bit,
+                c = (eb & allowed).bit_count()
+                if c < best_n:
+                    best_n = c
+                    best = eb
+                    if c <= 1:
+                        break
+            if best_n == 0:
+                return True
+            opts = best & allowed
+            while opts:
+                b = opts & -opts
+                opts ^= b
+                i = b.bit_length() - 1
+                still = [eb for eb in uncovered if not (eb & b)]
+                if not search(
                     still,
-                    allowed_bits & ~conflict_mask[idx],
+                    allowed & ~b & ~conflict_mask[i],
+                    chosen | b,
+                    budget - 1,
                 ):
                     return False
-            remaining_without = all_remaining[idx + 1] & allowed_bits
-            if remaining_without.bit_count() < remaining_picks:
-                return True
-            for eb in uncovered:
-                if not (eb & remaining_without):
-                    return True
-            return search_at_depth(
-                idx + 1,
-                remaining_picks,
-                chosen_bits,
-                uncovered,
-                allowed_bits,
-            )
+                allowed &= ~b
+            return True
 
-        if not pending:
-            results.append(_bits_to_bundle(forced_bits))
-        else:
-            available = allowed_start & ~forced_bits
-            max_extra = available.bit_count()
-            for extra in range(1, max_extra + 1):
-                search_at_depth(0, extra, forced_bits, pending, available)
-                if results or budget_exceeded:
-                    break
-        frozen = tuple(MappingProxyType(b) for b in results)
-        # Only memoize complete searches. A capped search (``max_bundles``
-        # or ``max_nodes``) may be truncated; caching it would poison
+        all_bits = (1 << n) - 1
+        for k in range(1, n + 1):
+            search(excluder_bits, all_bits, 0, k)
+            if found:
+                break
+
+        def _sort_key(bits: int) -> list[int]:
+            return [i for i in range(n) if bits & (1 << i)]
+
+        found.sort(key=_sort_key)
+        frozen = tuple(
+            MappingProxyType(
+                {
+                    ordered_pairs[i][0]: ordered_pairs[i][1]
+                    for i in range(n)
+                    if bits & (1 << i)
+                }
+            )
+            for bits in found
+        )
+        # Only memoize complete searches. A capped search
+        # (``max_bundles``) may be truncated; caching it would poison
         # later calls made with a higher budget.
-        if not budget_exceeded and len(results) < max_bundles:
+        if len(found) < max_bundles:
             self._bundle_cache_put(cache_key, frozen)
         return frozen
 
@@ -1065,8 +1012,8 @@ class FeatureEngine:
         dropping an equally valid minus bundle, so strict detection
         denied classes ``find_segments`` characterizes.
 
-        Does not validate ``selected``; callers that need an
-        ``ValueError`` on unknown segments must do that check first
+        Does not validate ``selected``; callers that need a
+        ``KeyError`` on unknown segments must do that check first
         (this is the engine-internal hot path).
         """
         plus_segs = self.plus_segs
@@ -1173,10 +1120,15 @@ class FeatureEngine:
         - WILDCARD: ``∩{all - minus_segs[f] | S ∩ minus_segs[f] = ∅}
           ∩ {all - plus_segs[f] | S ∩ plus_segs[f] = ∅}``.
 
-        ``additions = smallest_class - S``. Guaranteed exact (no
-        search budget, no fallback) under either mode. The
-        wildcard completion is always a subset of the strict
-        completion because wildcard's candidate set is wider.
+        ``additions = smallest_class - S``. Always returns a valid
+        containing natural class (no search budget, no fallback) under
+        either mode, though it is not guaranteed unique or minimal in
+        cardinality when dual-polarity features exist (contour
+        features in either mode, or all-``"0"`` features in wildcard
+        mode) because both polarities are skipped. The wildcard
+        completion is likewise not guaranteed to be a subset of the
+        strict completion (counterexample: ``x(f+, g0), y(f0, g0),
+        z(f+, g0)``).
         """
         mode = MatchMode(mode)
         if not segments:

@@ -65,7 +65,10 @@ from phonology_shared.data import (
     Inventory,
     ValidationError,
 )
-from phonology_shared.data.inventory import parse_inventory_json_text
+from phonology_shared.data.inventory import (
+    normalize_feature_key,
+    parse_inventory_json_text,
+)
 
 # ``confirm_remove_*_prompt`` are re-exported on the api module so
 # main.js can resolve them via ``callBridge("confirm_remove_*", ...)``
@@ -174,7 +177,7 @@ def _translate_engine_errors(fn: F) -> F:
             return fn(*args, **kwargs)
         except ValidationError:
             raise
-        except (KeyError, ValueError, TypeError) as e:
+        except (KeyError, ValueError, TypeError, AttributeError) as e:
             raise ValidationError((f"{fn.__name__}: {e}",)) from e
 
     return cast(F, wrapper)
@@ -223,6 +226,7 @@ def _enforce_class_caps_from_groups(
         raise ValidationError(tuple(messages))
 
 
+@_translate_engine_errors
 def load_inventory_json(
     json_text: str,
     source_label: str = "uploaded",
@@ -242,6 +246,7 @@ def load_inventory_json(
     return build_inventory_summary(engine, name, mode=_match_mode)
 
 
+@_translate_engine_errors
 def load_inventory_json_status_only(
     json_text: str,
     source_label: str = "uploaded",
@@ -415,6 +420,7 @@ def get_setup_defaults() -> dict[str, Any]:
     }
 
 
+@_translate_engine_errors
 def preview_provider_features(
     provider_name: str, segments_text: str
 ) -> list[str]:
@@ -523,6 +529,7 @@ def phoible_load_index(payload_json: str) -> bool:
     return True
 
 
+@_translate_engine_errors
 def phoible_search_languages(
     query: str, limit: int = DEFAULT_SEARCH_LIMIT
 ) -> list[str]:
@@ -555,6 +562,7 @@ def _descriptor_to_dict(descriptor: InventoryDescriptor) -> dict[str, Any]:
     }
 
 
+@_translate_engine_errors
 def phoible_list_inventories(language_name: str) -> list[dict[str, Any]]:
     """Return every inventory descriptor for the named language.
 
@@ -574,6 +582,7 @@ def phoible_list_inventories(language_name: str) -> list[dict[str, Any]]:
     return rows
 
 
+@_translate_engine_errors
 def phoible_preview_inventory(inventory_id: str) -> dict[str, Any]:
     """Return a compact preview payload for the named PHOIBLE
     inventory (one round-trip cheaper than calling ``generate``
@@ -601,6 +610,7 @@ def phoible_preview_inventory(inventory_id: str) -> dict[str, Any]:
     }
 
 
+@_translate_engine_errors
 def load_phoible_inventory(inventory_id: str) -> dict[str, Any]:
     """Load a PHOIBLE inventory into the engine and return its summary.
 
@@ -655,6 +665,7 @@ def load_phoible_inventory(inventory_id: str) -> dict[str, Any]:
     return summary
 
 
+@_translate_engine_errors
 def create_new_inventory(
     raw_name: str,
     segments_text: str,
@@ -737,6 +748,7 @@ def get_editor_config() -> dict[str, Any]:
     }
 
 
+@_translate_engine_errors
 def validate_segment_label(label: str, existing: list[str]) -> str:
     """Validate a new segment label and return its canonical form.
 
@@ -750,6 +762,7 @@ def validate_segment_label(label: str, existing: list[str]) -> str:
     )
 
 
+@_translate_engine_errors
 def validate_feature_label(label: str, existing: list[str]) -> str:
     """Validate a new feature label and return its canonical form.
 
@@ -784,13 +797,72 @@ def get_grid_state() -> dict[str, Any]:
     # parser untouched, so ``source`` could be a non-string; hand back a
     # string (empty when absent) so the input never shows a repr.
     source = engine.inventory.metadata.get("source")
+    meta = engine.inventory.metadata
+    contour_meta: dict[str, Any] = {}
+    for key in ("segment_sequences", "segment_secondary"):
+        val = meta.get(key)
+        if isinstance(val, Mapping):
+            contour_meta[key] = json.loads(json.dumps(val))
     return {
         "name": _inventory_name or engine.inventory.name,
         "features": features,
         "segments": segments,
         "cells": cells,
         "source": source if isinstance(source, str) else "",
+        "metadata": contour_meta,
     }
+
+
+def _sequences_from_metadata(
+    bundles: Mapping[str, Mapping[str, str]],
+    metadata: Mapping[str, Any] | None,
+) -> dict[str, dict[str, tuple[str, ...]]] | None:
+    """Build normalized per-segment value sequences for cap counting.
+
+    Mirrors ``FeatureEngine._sequences_by_seg`` so contour segments
+    (e.g. rising diphthongs) classify identically in the live cap
+    counter and the chart. Returns ``None`` when no contour metadata
+    is present.
+    """
+    if not isinstance(metadata, Mapping):
+        return None
+    raw_seqs = metadata.get("segment_sequences")
+    raw_sec = metadata.get("segment_secondary")
+    has_seqs = isinstance(raw_seqs, Mapping) and bool(raw_seqs)
+    has_sec = isinstance(raw_sec, Mapping) and bool(raw_sec)
+    if not has_seqs and not has_sec:
+        return None
+    out: dict[str, dict[str, tuple[str, ...]]] = {}
+    for seg, bundle in bundles.items():
+        seg_map: dict[str, tuple[str, ...]] = {
+            normalize_feature_key(k): (normalize_minus(v),)
+            for k, v in bundle.items()
+        }
+        if has_seqs:
+            assert isinstance(raw_seqs, Mapping)
+            override = raw_seqs.get(seg)
+            if isinstance(override, Mapping):
+                for feat, tier in override.items():
+                    if isinstance(tier, Sequence) and not isinstance(
+                        tier, (str, bytes)
+                    ):
+                        seg_map[normalize_feature_key(str(feat))] = tuple(
+                            normalize_minus(str(v)) for v in tier
+                        )
+                out[seg] = seg_map
+                continue
+        if has_sec:
+            assert isinstance(raw_sec, Mapping)
+            final = raw_sec.get(seg)
+            if isinstance(final, Mapping):
+                for feat, fval in final.items():
+                    nk = normalize_feature_key(str(feat))
+                    nv = normalize_minus(str(fval))
+                    onset = seg_map.get(nk, (nv,))[0]
+                    if nv != onset:
+                        seg_map[nk] = (onset, nv)
+        out[seg] = seg_map
+    return out
 
 
 @_translate_engine_errors
@@ -798,6 +870,7 @@ def inventory_cap_status_for_grid(
     segments: list[str],
     features: list[str],
     cells: list[list[str]],
+    metadata: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Live vowel / consonant / total counts for the web editor's cap counter.
 
@@ -838,7 +911,15 @@ def inventory_cap_status_for_grid(
             if val != "0":
                 bundle[feat] = val
         bundles[seg] = bundle
-    status = inventory_cap_status(bundles)
+    effective_meta: Mapping[str, Any] | None
+    if metadata is not None:
+        effective_meta = metadata
+    elif _engine is not None:
+        effective_meta = _engine.inventory.metadata
+    else:
+        effective_meta = None
+    sequences = _sequences_from_metadata(bundles, effective_meta)
+    status = inventory_cap_status(bundles, sequences=sequences)
     return {
         "n_vowels": status.n_vowels,
         "n_consonants": status.n_consonants,
@@ -855,6 +936,7 @@ def commit_inventory_from_grid(
     segments: list[str],
     cells: list[list[str]],
     source: str | None = None,
+    metadata: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build and adopt a new inventory from web-editor grid state.
 
@@ -891,6 +973,19 @@ def commit_inventory_from_grid(
             base_metadata["source"] = normalized
         else:
             base_metadata.pop("source", None)
+    if metadata is not None:
+        if not isinstance(metadata, Mapping):
+            raise ValidationError(
+                ("commit_inventory_from_grid: metadata must be a mapping",)
+            )
+        base_metadata = dict(base_metadata or {})
+        for key in ("segment_sequences", "segment_secondary"):
+            if key in metadata:
+                val = metadata[key]
+                if isinstance(val, Mapping) and val:
+                    base_metadata[key] = json.loads(json.dumps(val))
+                else:
+                    base_metadata.pop(key, None)
     inventory = grid_to_inventory(
         name=name,
         features=features,
@@ -960,11 +1055,13 @@ def project_mode_switch(
     }
 
 
+@_translate_engine_errors
 def get_mode_status_text(mode: str) -> str:
     """Per-mode helper text shared with the desktop status bar."""
     return mode_status_text(mode, has_engine=_engine is not None)
 
 
+@_translate_engine_errors
 def plan_segment_layout(
     group_names: list[str],
     group_heights: list[int],
@@ -1029,6 +1126,7 @@ def plan_segment_layout(
     }
 
 
+@_translate_engine_errors
 def best_segment_n_cols_for_groups(
     group_sizes: list[int],
     max_cols: int,
@@ -1060,6 +1158,17 @@ def analyze_segments(
     a non-string element gets rejected here so the engine never sees garbage.
     """
     engine = _require_engine()
+    if rows_per_column is not None and (
+        isinstance(rows_per_column, bool)
+        or not isinstance(rows_per_column, int)
+        or rows_per_column <= 0
+    ):
+        raise ValidationError(
+            (
+                "rows_per_column must be a positive integer or None; "
+                f"got {rows_per_column!r}",
+            )
+        )
     bad = [
         s for s in segs if not isinstance(s, str) or s not in engine.segments
     ]
@@ -1173,6 +1282,7 @@ def inventory_summary_for_mode(mode_str: str) -> dict[str, Any]:
     return build_inventory_summary(engine, _inventory_name, mode=mode)
 
 
+@_translate_engine_errors
 def validation_report_html(issues: list[str]) -> str:
     """Render the validation-error banner shown after a failed inventory load.
 
@@ -1181,3 +1291,23 @@ def validation_report_html(issues: list[str]) -> str:
     escaped issue).
     """
     return render_validation_report(issues)
+
+
+def last_error_issues() -> list[str]:
+    """Return all issue strings from the most recent ``ValidationError``.
+
+    Reads ``sys.last_exc`` (Python 3.12+) so JS can recover the full
+    :py:attr:`ValidationError.issues` tuple instead of only the last
+    line of Pyodide's traceback string. Clears ``sys.last_exc`` after
+    reading so stale issues cannot leak into a later unrelated catch;
+    returns ``[]`` when no ``ValidationError`` is recorded.
+    """
+    exc = getattr(sys, "last_exc", None)
+    if not isinstance(exc, ValidationError):
+        return []
+    issues = list(exc.issues)
+    try:
+        sys.last_exc = None  # type: ignore[attr-defined]
+    except (AttributeError, TypeError):
+        pass
+    return issues

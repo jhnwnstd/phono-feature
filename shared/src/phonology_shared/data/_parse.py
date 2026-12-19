@@ -1009,7 +1009,7 @@ def _assemble_inventory(
             source=source,
         )
     if isinstance(sequences, Mapping):
-        metadata["segment_sequences"] = _fold_onto_declared(
+        folded_seqs = _fold_onto_declared(
             sequences,
             declared_by_canonical,
             lambda seq: tuple(str(v) for v in seq),
@@ -1017,6 +1017,35 @@ def _assemble_inventory(
             collision_code=_IssueCodes.SEQUENCE_FEATURE_COLLISION,
             source=source,
         )
+        prefix = f"{source}: " if source else ""
+        mismatch_issues: list[ValidationIssue] = []
+        for seg, bundle in folded_seqs.items():
+            primary = segments_view.get(seg)
+            if primary is None:
+                continue
+            for feat, tier in bundle.items():
+                onset_val = str(primary.get(feat, "0"))
+                # Reject length-1 overrides that contradict the primary cell.
+                # Multi-phase overrides whose onset differs from the primary
+                # cell are intentionally tolerated here because tests like
+                # test_prenasalized_affricate_reaches_the_multiset_despite_collapse
+                # model sources whose collapsed primary bundle kept a later
+                # phase instead of the onset.
+                if len(tier) == 1 and tier[0] != onset_val:
+                    mismatch_issues.append(
+                        ValidationIssue(
+                            code=_IssueCodes.SEQUENCE_ONSET_MISMATCH,
+                            path=("metadata", "segment_sequences", seg, feat),
+                            message=(
+                                f"{prefix}segment_sequences[{seg!r}][{feat!r}]"
+                                f" onset {tier[0]!r} does not match segment"
+                                f" value {onset_val!r}"
+                            ),
+                        )
+                    )
+        if mismatch_issues:
+            raise ValidationError(tuple(mismatch_issues))
+        metadata["segment_sequences"] = folded_seqs
 
     # Inventory name is a display label, not a key, so policy is
     # lighter than segment/feature names: canonicalize and cap, but

@@ -156,11 +156,92 @@ def test_find_all_minimal_bundles_respects_minimality_with_cap() -> None:
     assert (frozenset(["t"]), MatchMode.STRICT) not in eng_two._bundle_cache
 
 
-def test_find_all_minimal_bundles_node_budget_does_not_cache() -> None:
-    eng = _five_feature_min_size_2_engine()
-    out = eng.find_all_minimal_bundles(["t"], max_nodes=1)
-    assert out == ()
-    assert (frozenset(["t"]), MatchMode.STRICT) not in eng._bundle_cache
+def test_find_all_minimal_bundles_cache_hit_respects_max_bundles() -> None:
+    hayes_path = (
+        Path(__file__).resolve().parents[2]
+        / "desktop"
+        / "inventories"
+        / "hayes_features.json"
+    )
+    eng_cold = FeatureEngine.from_path(str(hayes_path))
+    cold_two = eng_cold.find_all_minimal_bundles(
+        ["b͡d"], mode=MatchMode.STRICT, max_bundles=2
+    )
+    assert len(cold_two) == 2
+
+    eng_warm = FeatureEngine.from_path(str(hayes_path))
+    full = eng_warm.find_all_minimal_bundles(["b͡d"], mode=MatchMode.STRICT)
+    assert len(full) == 4
+    warm_two = eng_warm.find_all_minimal_bundles(
+        ["b͡d"], mode=MatchMode.STRICT, max_bundles=2
+    )
+    assert len(warm_two) == 2
+    assert warm_two == full[:2]
+    assert (
+        eng_warm.find_all_minimal_bundles(
+            ["b͡d"], mode=MatchMode.STRICT, max_bundles=0
+        )
+        == ()
+    )
+
+
+def test_parse_inventory_json_text_large_int_raises_validation_error() -> None:
+    huge_int = '{"x": ' + "9" * 4500 + "}"
+    with pytest.raises(ValidationError, match="invalid JSON"):
+        parse_inventory_json_text(huge_int, "huge_int.json")
+
+
+def test_phoible_2251_wildcard_bundles_untruncated() -> None:
+    from phonology_shared.editor.phoible_provider import (
+        default_phoible_provider,
+        materialize_phoible_inventory,
+    )
+
+    prov = default_phoible_provider()
+    inv = materialize_phoible_inventory(prov, "2251")
+    eng = FeatureEngine(inv)
+    t0 = time.perf_counter()
+    bundles = eng.find_all_minimal_bundles(["iːɛ"], mode=MatchMode.WILDCARD)
+    elapsed_ms = (time.perf_counter() - t0) * 1000.0
+    assert len(bundles) == 73
+    assert elapsed_ms < 200.0
+
+
+def test_inventory_loaded_message_pluralization() -> None:
+    from phonology_shared.presentation.mode_logic import (
+        inventory_loaded_message,
+    )
+
+    assert (
+        inventory_loaded_message(name="Tiny", n_segments=1, n_features=1)
+        == "Tiny: 1 segment × 1 feature"
+    )
+    assert (
+        inventory_loaded_message(name="Pair", n_segments=2, n_features=3)
+        == "Pair: 2 segments × 3 features"
+    )
+
+
+def test_legacy_secondary_omitted_primary_feature() -> None:
+    inv = Inventory.parse(
+        {
+            "features": ["Voice", "Nasal"],
+            "segments": {"b": {"Voice": "+"}},
+            "metadata": {"segment_secondary": {"b": {"Nasal": "+"}}},
+        }
+    )
+    assert inv.sequences("b")["Nasal"] == ("0", "+")
+
+
+def test_sequence_onset_mismatch_rejected_at_parse() -> None:
+    with pytest.raises(ValidationError, match="onset"):
+        Inventory.parse(
+            {
+                "features": ["Nasal"],
+                "segments": {"mb": {"Nasal": "-"}},
+                "metadata": {"segment_sequences": {"mb": {"Nasal": ["+"]}}},
+            }
+        )
 
 
 def test_strict_completion_drops_dual_polarity_contour_features() -> None:

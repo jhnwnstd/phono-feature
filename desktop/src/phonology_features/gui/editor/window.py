@@ -4,7 +4,7 @@
 """InventoryEditor: grid editor for creating or editing inventories."""
 
 import os
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any, ClassVar, cast
 
 from phonology_features._logging import get_logger
@@ -13,7 +13,12 @@ from phonology_features.gui.themed_widgets import (
     statusbar_chrome_qss,
     toolbar_chrome_qss,
 )
-from phonology_shared.data.inventory import Inventory, ValidationError
+from phonology_shared.data.inventory import (
+    Inventory,
+    ValidationError,
+    canonicalize_segment_label,
+    normalize_feature_key,
+)
 from phonology_shared.data.limits import (
     MAX_FEATURES,
     MAX_NAME_LENGTH,
@@ -111,6 +116,7 @@ from phonology_shared.editor.grid import (
     grid_to_inventory,
     header_highlight_for_selection,
     load_inventory_checked,
+    normalize_minus,
     remove_target_for_shape,
     validate_new_feature_label,
     validate_new_segment_label,
@@ -543,6 +549,56 @@ class InventoryEditor(QMainWindow):
         item = self._table.item(row, col)
         return item.text() if item is not None else "0"
 
+    def _sequences_for_cap_counter(
+        self, segments: Mapping[str, Mapping[str, str]]
+    ) -> dict[str, dict[str, tuple[str, ...]]] | None:
+        """Build canonical-keyed per-segment value sequences from the
+        live grid and carried contour metadata so the cap counter
+        agrees with the chart and save-time validation on contour
+        segments (e.g. rising diphthongs)."""
+        raw_seqs = self._extra_metadata.get("segment_sequences")
+        raw_sec = self._extra_metadata.get("segment_secondary")
+        has_seqs = isinstance(raw_seqs, Mapping) and bool(raw_seqs)
+        has_sec = isinstance(raw_sec, Mapping) and bool(raw_sec)
+        if not has_seqs and not has_sec:
+            return None
+        out: dict[str, dict[str, tuple[str, ...]]] = {}
+        for seg, bundle in segments.items():
+            seg_map: dict[str, tuple[str, ...]] = {
+                normalize_feature_key(k): (normalize_minus(v),)
+                for k, v in bundle.items()
+            }
+            canon_seg = canonicalize_segment_label(seg)
+            if has_seqs:
+                assert isinstance(raw_seqs, Mapping)
+                override = raw_seqs.get(seg)
+                if not isinstance(override, Mapping):
+                    override = raw_seqs.get(canon_seg)
+                if isinstance(override, Mapping):
+                    for feat, tier in override.items():
+                        if isinstance(tier, Sequence) and not isinstance(
+                            tier, (str, bytes)
+                        ):
+                            seg_map[normalize_feature_key(str(feat))] = tuple(
+                                normalize_minus(str(v)) for v in tier
+                            )
+                    out[seg] = seg_map
+                    continue
+            if has_sec:
+                assert isinstance(raw_sec, Mapping)
+                final = raw_sec.get(seg)
+                if not isinstance(final, Mapping):
+                    final = raw_sec.get(canon_seg)
+                if isinstance(final, Mapping):
+                    for feat, fval in final.items():
+                        nk = normalize_feature_key(str(feat))
+                        nv = normalize_minus(str(fval))
+                        onset = seg_map.get(nk, ("0",))[0]
+                        if nv != onset:
+                            seg_map[nk] = (onset, nv)
+            out[seg] = seg_map
+        return out
+
     def _refresh_cap_counter(self) -> None:
         """Recompute the vowel/consonant/total counter from the live
         grid. Cheap at capped sizes, so it runs on every mutation
@@ -559,7 +615,9 @@ class InventoryEditor(QMainWindow):
                 if val != "0":
                     bundle[feat] = val
             segments[seg] = bundle
-        status = inventory_cap_status(segments)
+        status = inventory_cap_status(
+            segments, sequences=self._sequences_for_cap_counter(segments)
+        )
         color = {
             "warn": C["status_warn"],
             "error": C["status_error"],
@@ -1127,6 +1185,8 @@ class InventoryEditor(QMainWindow):
         """Reset which header is currently selected for removal."""
         self._selected_remove_col = None
         self._selected_remove_row = None
+        self._user_clicked_col = None
+        self._user_clicked_row = None
         self._set_rm_seg_enabled(False)
         self._set_rm_feat_enabled(False)
 
@@ -1244,12 +1304,20 @@ class InventoryEditor(QMainWindow):
         if shape.kind == SELECTION_SHAPE_SINGLE_COLUMN:
             self._selected_remove_col = shape.column
             self._selected_remove_row = None
+            if self._user_clicked_col != shape.column:
+                self._user_clicked_col = None
+            self._user_clicked_row = None
         elif shape.kind == SELECTION_SHAPE_SINGLE_ROW:
             self._selected_remove_row = shape.row
             self._selected_remove_col = None
+            if self._user_clicked_row != shape.row:
+                self._user_clicked_row = None
+            self._user_clicked_col = None
         else:
             self._selected_remove_col = None
             self._selected_remove_row = None
+            self._user_clicked_col = None
+            self._user_clicked_row = None
         self._set_rm_seg_enabled(target == "segment")
         self._set_rm_feat_enabled(target == "feature")
 
@@ -1301,10 +1369,31 @@ class InventoryEditor(QMainWindow):
         return tuple(out)
 
     def _rename_segment_at(self, index: int, name: str) -> None:
+        old = self._segments[index]
         self._segments[index] = name
         self._table.setHorizontalHeaderItem(
             index, self._segment_header_item(name)
         )
+        if old == name:
+            return
+        canon_old = canonicalize_segment_label(old)
+        canon_new = canonicalize_segment_label(name)
+        if canon_old == canon_new:
+            return
+        for channel_key in ("segment_sequences", "segment_secondary"):
+            channel = self._extra_metadata.get(channel_key)
+            if not isinstance(channel, dict):
+                continue
+            src_key = (
+                old
+                if old in channel
+                else canon_old if canon_old in channel else None
+            )
+            if src_key is None:
+                continue
+            migrated = dict(channel)
+            migrated[canon_new] = migrated.pop(src_key)
+            self._extra_metadata[channel_key] = migrated
 
     def _add_segment(self) -> None:
         """Prompt for a new segment and add a column.

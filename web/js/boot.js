@@ -195,46 +195,49 @@ export async function bootPyodide({ prerendered = false } = {}) {
     _syncBridgePaletteToStoredState();
     _syncBridgeMatchModeToStoredState();
 
-    enableBridgeGatedControls();
     // First planner-backed layout pass. Pre-bridge passes no-op, and
     // the prerendered path never re-renders the grid on its own.
     relayoutSegments();
     setLoadingStatus("Loading default inventory…");
     mark("inventory:start");
-    if (prerendered) {
-        // Panels already painted from bootstrap.json; only sync the
-        // engine and status-bar facts. Status-only bridge skips the
-        // full-summary deep-conversion this branch would discard.
-        const text = await (
-            defaultInvTextPromise || fetchInventoryText(defaultItem.file)
-        );
-        const info = callBridge(
-            "load_inventory_json_status_only", text, defaultItem.label,
-        );
-        setInventoryStatus(info);
-        setStatusSource(info.source);
-        // bootstrap.json is always baked under strict mode; if the
-        // user persisted wildcard mode, refresh the feature pane so
-        // all-0 features appear immediately on cold reload.
-        if (document.documentElement.dataset.matchMode === "wildcard") {
-            const summary = callBridge(
-                "inventory_summary_for_mode", "wildcard",
+    try {
+        if (prerendered) {
+            // Panels already painted from bootstrap.json; only sync the
+            // engine and status-bar facts. Status-only bridge skips the
+            // full-summary deep-conversion this branch would discard.
+            const text = await (
+                defaultInvTextPromise || fetchInventoryText(defaultItem.file)
             );
-            if (summary) {
-                _adoptFeaturePaneState(summary);
-                // Re-apply any FEAT-mode query markers clicked during
-                // the reveal-to-ready window onto the rebuilt rows.
-                if (state.mode === MODE.FEAT_TO_SEG) {
-                    _restoreFeatureQueryMarkers();
+            const info = callBridge(
+                "load_inventory_json_status_only", text, defaultItem.label,
+            );
+            setInventoryStatus(info);
+            setStatusSource(info.source);
+            // bootstrap.json is always baked under strict mode; if the
+            // user persisted wildcard mode, refresh the feature pane so
+            // all-0 features appear immediately on cold reload.
+            if (document.documentElement.dataset.matchMode === "wildcard") {
+                const summary = callBridge(
+                    "inventory_summary_for_mode", "wildcard",
+                );
+                if (summary) {
+                    _adoptFeaturePaneState(summary);
+                    // Re-apply any FEAT-mode query markers clicked during
+                    // the reveal-to-ready window onto the rebuilt rows.
+                    if (state.mode === MODE.FEAT_TO_SEG) {
+                        _restoreFeatureQueryMarkers();
+                    }
                 }
             }
+            if (hasActiveSelection()) scheduleAnalysis();
+            else renderEmptyAnalysisHints();
+        } else {
+            await loadBundledInventory(defaultItem);
         }
-        if (hasActiveSelection()) scheduleAnalysis();
-        else renderEmptyAnalysisHints();
-    } else {
-        await loadBundledInventory(defaultItem);
+    } finally {
+        mark("inventory:end");
+        enableBridgeGatedControls();
     }
-    mark("inventory:end");
 
     // Idempotent hide (prerendered path already hid it early).
     nodes.loadingOverlay.classList.add("hidden");

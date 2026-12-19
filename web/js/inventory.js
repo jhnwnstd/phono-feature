@@ -16,7 +16,7 @@ import {
 import { STATUS_TEXT, _formatTpl, emptyFeatureSpec } from "./config.js";
 import {
     STATUS_KIND,
-    bridgeErrorMessage,
+    bridgeErrorIssues,
     callBridge,
     fetchInventoryText,
     nodes,
@@ -144,6 +144,11 @@ export function _adoptFeaturePaneState(info) {
     // says, with no carry-over to reason about.
     state.featureGlossary = info.feature_glossary || {};
     renderFeaturePanel(info.feature_groups);
+    for (const feat of Object.keys(state.selected_features)) {
+        if (!state.feat_rows.has(feat)) {
+            delete state.selected_features[feat];
+        }
+    }
 }
 
 /**
@@ -270,12 +275,15 @@ function openSourceCitation(text) {
 export function setInventoryStatus(info) {
     const nSeg = info.n_segments ?? info.segments.length;
     const nFeat = info.n_features ?? info.features.length;
+    const raw = _formatTpl(
+        "inventory_loaded_template",
+        "{name}: {n_segments} segments × {n_features} features",
+        { name: info.name, n_segments: nSeg, n_features: nFeat }
+    );
     setStatus(
-        _formatTpl(
-            "inventory_loaded_template",
-            "{name}: {n_segments} segments × {n_features} features",
-            { name: info.name, n_segments: nSeg, n_features: nFeat }
-        )
+        raw
+            .replace(/\b1 segments\b/, "1 segment")
+            .replace(/\b1 features\b/, "1 feature")
     );
 }
 
@@ -293,7 +301,7 @@ export async function loadInventoryText(
         return true;
     } catch (e) {
         if (!isCurrentInventoryLoadToken(token)) return false;
-        const issues = [bridgeErrorMessage(e, "unknown error")];
+        const issues = bridgeErrorIssues(e, "unknown error");
         // Delegate to the shared renderer so the Class tab here
         // and the desktop analysis pane produce byte-identical
         // markup (red heading + escaped <p> per issue). The

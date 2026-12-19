@@ -309,8 +309,9 @@ const ANALYSIS_DEBOUNCE_MS = 30;
 // features in FEAT mode). Single home so boot / mode / theme toggles
 // can't drift on the "is anything selected" rule.
 export function hasActiveSelection() {
-    return state.selected_segments.length > 0
-        || Object.keys(state.selected_features).length > 0;
+    return state.mode === MODE.SEG_TO_FEAT
+        ? state.selected_segments.length > 0
+        : Object.keys(state.selected_features).length > 0;
 }
 
 export function scheduleAnalysis() {
@@ -630,7 +631,11 @@ export function restoreClearUndo() {
     state.selected_segments = snap.selected_segments.filter(
         (seg) => state.seg_buttons.has(seg),
     );
-    state.selected_features = cloneFeatureSpec(snap.selected_features);
+    const prunedFeatures = emptyFeatureSpec();
+    for (const [feat, val] of Object.entries(snap.selected_features)) {
+        if (state.feat_rows.has(feat)) prunedFeatures[feat] = val;
+    }
+    state.selected_features = prunedFeatures;
     state.saved_seg_state = [];
     state.saved_feat_state = emptyFeatureSpec();
 

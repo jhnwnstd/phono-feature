@@ -36,7 +36,10 @@ from phonology_shared.data.inventory import (
     Inventory,
     canonicalize_segment_label,
 )
-from phonology_shared.editor.grid import enforce_class_caps
+from phonology_shared.editor.grid import (
+    enforce_class_caps,
+    normalized_sequences_for_inventory,
+)
 from phonology_shared.editor.inventory_providers import (
     InventoryDescriptor,
     InventoryProvider,
@@ -725,7 +728,10 @@ def materialize_phoible_inventory(
     # cap), so this never fires today. It stays so a future snapshot
     # refresh that introduces an over-class inventory fails loudly at
     # materialization rather than rendering a broken chart.
-    enforce_class_caps(inventory.segments)
+    enforce_class_caps(
+        inventory.segments,
+        sequences=normalized_sequences_for_inventory(inventory),
+    )
     return inventory
 
 

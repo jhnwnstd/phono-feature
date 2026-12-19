@@ -423,6 +423,7 @@ dialog input[type="text"]:focus-visible {
   min-height: 18px;
   font-size: var(--font-size-meta);
   color: var(--minus);
+  white-space: pre-line;
 }
 .dialog-actions {
   display: flex;

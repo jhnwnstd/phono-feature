@@ -356,7 +356,16 @@ export function _buildVowelChart(chart) {
     // and web charts always agree on the heading.
     titleEl.textContent = chart.title;
     titleEl.title = "How vowels are placed";
+    titleEl.setAttribute("role", "button");
+    titleEl.setAttribute("tabindex", "0");
     titleEl.addEventListener("click", () => showHelp("vowels"));
+    titleEl.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter" || ev.key === " ") {
+            ev.preventDefault();
+            ev.stopPropagation();
+            showHelp("vowels");
+        }
+    });
     chartEl.appendChild(titleEl);
 
     const corner = document.createElement("div");

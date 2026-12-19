@@ -88,7 +88,6 @@ export function setBundledInventories(manifest) {
  */
 const _DEFAULT_ASSET_URLS = Object.freeze({
     inventories_manifest: "inventories.json",
-    python_bundle: "python_bundle.json",
 });
 let _ASSET_MANIFEST = null;
 

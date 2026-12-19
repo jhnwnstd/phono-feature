@@ -165,3 +165,40 @@ def test_counter_and_validator_share_one_count():
         nc,
         nt,
     )
+
+
+def test_cap_counter_matches_chart_with_sequences_on_phoible():
+    """Elfdalian (2473) and Aragonese (1055) contain rising diphthongs
+    whose vowel classification depends on ``sequences``."""
+    from phonology_shared.editor.grid import (
+        normalized_sequences_for_inventory,
+    )
+    from phonology_shared.editor.phoible_provider import (
+        default_phoible_provider,
+        materialize_phoible_inventory,
+    )
+    from phonology_shared.theory.feature_engine import FeatureEngine
+
+    prov = default_phoible_provider()
+    for inv_id, expected_v, expected_c in (
+        ("2473", 50, 37),
+        ("1055", 25, 20),
+    ):
+        inv = materialize_phoible_inventory(prov, inv_id)
+        eng = FeatureEngine(inv)
+        seqs = normalized_sequences_for_inventory(inv)
+        assert seqs is not None
+        nv, nc, nt = count_segment_classes(inv.segments, sequences=seqs)
+        status = inventory_cap_status(inv.segments, sequences=seqs)
+        chart_v = len(eng.grouped_segments.get("Vowels", []))
+        chart_t = len(eng.grouped_segments.get("Tones", []))
+        chart_total = len(
+            {s for segs in eng.grouped_segments.values() for s in segs}
+        )
+        assert (nv, nc, nt) == (expected_v, expected_c, chart_total)
+        assert (nv, nc) == (chart_v, chart_total - chart_v - chart_t)
+        assert (status.n_vowels, status.n_consonants, status.n_total) == (
+            nv,
+            nc,
+            nt,
+        )

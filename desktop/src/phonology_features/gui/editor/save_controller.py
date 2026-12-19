@@ -208,9 +208,10 @@ class _SaveController(QObject):
         basename = os.path.basename(path)
         if error:
             # Snapshot didn't reach disk; in-memory state diverges
-            # from the file. Re-dirty so the close guard and title
-            # bar correctly reflect the unsaved state.
-            self.dirty = True
+            # from the file. Re-dirty through the editor's setter so
+            # both the close guard and the meta-strip unsaved bullet
+            # reflect the unsaved state.
+            self._b._dirty = True
             _log.warning("save failed: %s: %s", basename, error)
             self.save_drained.emit()
             self.save_finished.emit(path, error)
@@ -270,25 +271,26 @@ class _SaveController(QObject):
                 pass
         completed = not self.save_in_flight
         if not completed:
-            # Timed out (stuck disk, or the worker died without
-            # emitting). Release the re-entrancy guard so the user is
-            # not locked out of saving for the rest of the session;
-            # otherwise ``save_in_flight`` stays True forever and every
-            # later save is silently rejected. A late ``save_finished``
-            # is idempotent: it re-clears the flag and emits
-            # ``save_drained`` into no listener.
+            # Keep save_in_flight True while the worker may still be
+            # writing to disk; releasing it early lets a second save
+            # race the first and corrupt or overwrite newer edits.
             _log.warning(
-                "save drain timed out after %d ms; releasing the "
-                "in-flight guard so saving is not locked out",
+                "save drain timed out after %d ms; keeping the "
+                "in-flight guard set while the worker may still run",
                 timeout_ms,
             )
-            self.save_in_flight = False
         return completed
 
     def check_unsaved(self) -> bool:
         """Return True if it's OK to discard changes (or there are
         none). Used by the editor's closeEvent and the Open File
         flow."""
+        # Drain any in-flight save first: dirty was cleared at snapshot
+        # time, so proceeding while the worker still writes lets Open
+        # or New point the editor at the wrong file when the late
+        # completion updates _current_path.
+        if self.save_in_flight and not self.wait_for_save():
+            return False
         if not self.dirty:
             return True
         reply = ask_question(

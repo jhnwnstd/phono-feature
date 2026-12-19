@@ -473,14 +473,51 @@ def grid_to_inventory(
         segments=segments_dict,
         metadata=metadata,
     )
-    enforce_class_caps(inventory.segments)
+    enforce_class_caps(
+        inventory.segments,
+        sequences=normalized_sequences_for_inventory(inventory),
+    )
     return inventory
+
+
+def normalized_sequences_for_inventory(
+    inventory: Inventory,
+) -> dict[str, dict[str, tuple[str, ...]]] | None:
+    """Return canonical-keyed per-segment sequences for ``inventory``,
+    or ``None`` when the inventory carries no contour metadata.
+
+    Matches :py:attr:`FeatureEngine._sequences_by_seg`'s key namespace
+    so :py:func:`validate_class_caps` and
+    :py:func:`~phonology_shared.chart.consonants.group_segments` agree
+    on contour-encoded vowels and rising diphthongs.
+    """
+    raw_seqs = inventory.metadata.get("segment_sequences")
+    raw_sec = inventory.metadata.get("segment_secondary")
+    if not isinstance(raw_seqs, Mapping) and not isinstance(raw_sec, Mapping):
+        return None
+    canonical = {
+        key: normalize_feature_key(key)
+        for key in {
+            k for bundle in inventory.segments.values() for k in bundle
+        }
+    }
+    out: dict[str, dict[str, tuple[str, ...]]] = {}
+    for seg in inventory.segments:
+        raw = inventory.sequences(seg)
+        out[seg] = {
+            (
+                canonical[f] if f in canonical else normalize_feature_key(f)
+            ): tier
+            for f, tier in raw.items()
+        }
+    return out
 
 
 def enforce_class_caps(
     segments: Mapping[str, Mapping[str, str]],
     *,
     normalized: Mapping[str, dict[str, str]] | None = None,
+    sequences: Mapping[str, Mapping[str, Sequence[str]]] | None = None,
 ) -> None:
     """Raise :py:class:`ValidationError` if ``segments`` exceeds the
     per-class hard caps (``MAX_VOWELS`` / ``MAX_CONSONANTS``).
@@ -495,7 +532,9 @@ def enforce_class_caps(
     wraps the messages in the same exception type the structural
     parse validation raises, so callers need only one except clause.
     """
-    messages = validate_class_caps(segments, normalized=normalized)
+    messages = validate_class_caps(
+        segments, normalized=normalized, sequences=sequences
+    )
     if messages:
         raise ValidationError(tuple(messages))
 
@@ -512,7 +551,10 @@ def load_inventory_checked(path: str) -> Inventory:
     :py:class:`ValidationError`, so callers need one except clause.
     """
     inventory = Inventory.load(path)
-    enforce_class_caps(inventory.segments)
+    enforce_class_caps(
+        inventory.segments,
+        sequences=normalized_sequences_for_inventory(inventory),
+    )
     return inventory
 
 
@@ -527,7 +569,10 @@ def parse_inventory_checked(json_text: str, source: str) -> Inventory:
     """
     raw = parse_inventory_json_text(json_text, source)
     inventory = Inventory.parse(raw, source=source)
-    enforce_class_caps(inventory.segments)
+    enforce_class_caps(
+        inventory.segments,
+        sequences=normalized_sequences_for_inventory(inventory),
+    )
     return inventory
 
 
@@ -705,8 +750,11 @@ def header_highlight_for_selection(
     be too costly on rapid shift+drag); the JS must agree, and a
     parity test pins it.
     """
-    cols = {c for _, c in cells}
-    rows = {r for r, _ in cells}
+    cols: set[int] = set()
+    rows: set[int] = set()
+    for r, c in cells:
+        rows.add(r)
+        cols.add(c)
     lit_cols = (
         frozenset()
         if num_cols > 0 and len(cols) >= num_cols

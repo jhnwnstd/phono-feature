@@ -1191,7 +1191,7 @@ def segment_phase_bundles(
     :py:func:`_reach_phase_bundles` would reduce to exactly this bundle.
     Skip both allocations.
     """
-    if not any(len(t) > 1 for t in seg_seqs.values()):
+    if max(map(len, seg_seqs.values()), default=0) <= 1:
         return (norm_bundle,)
     tiers: dict[str, tuple[str, ...]] = {
         f: (v,) for f, v in norm_bundle.items()
@@ -1338,14 +1338,16 @@ def group_segments(
     )
     seqs: Mapping[str, Mapping[str, Sequence[str]]] = sequences or {}
 
-    active_features: set[str] = set()
-    for feats in norm.values():
-        for k, v in feats.items():
-            if v != "0":
-                active_features.add(k)
+    active_features: set[str] = {
+        k for feats in norm.values() for k, v in feats.items() if v != "0"
+    }
+    # The engine hands every segment a tier for every feature, mostly
+    # singletons repeating the bundle value, so the membership test
+    # comes first: a tier is only scanned for a feature no bundle has
+    # made active yet (one stated in a non-onset phase alone).
     for seg_seqs in seqs.values():
         for k, tier in seg_seqs.items():
-            if any(v != "0" for v in tier):
+            if k not in active_features and any(v != "0" for v in tier):
                 active_features.add(k)
     # Inventory-level convention flags discovered once and threaded
     # into the per-segment sort key. Mirrors the vowel chart's

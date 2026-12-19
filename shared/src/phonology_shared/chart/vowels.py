@@ -477,8 +477,8 @@ class VowelPlacement:
     # monophthong. When set, both this placement and the secondary
     # carry :py:attr:`PlacementFlag.DIPHTHONG`. It marks the segment
     # as a contour vowel (listed as a chip below the chart, kept out
-    # of the trapezoid) and its cell feeds the degeneracy filter that
-    # demotes a contour whose two halves land in the same cell.
+    # of the trapezoid). Always a different cell from the primary: a
+    # contour whose halves coincide is never given one.
     secondary: VowelPlacement | None = None
 
 
@@ -1189,31 +1189,6 @@ def _apply_diphthong_secondary(
     )
 
 
-def _demote_degenerate_diphthongs(
-    placements: dict[str, VowelPlacement],
-    occupied: dict[tuple[int, int], list[str]],
-) -> None:
-    """Drop the DIPHTHONG flag on any segment whose secondary
-    collapsed onto the primary cell after ``_snap_diphthong_secondaries``
-    ran. The segment renders as a normal button instead of a
-    contour-less chip. Mutates ``placements`` and ``occupied`` in place.
-    """
-    diphthong = frozenset({PlacementFlag.DIPHTHONG})
-    for seg, placement in list(placements.items()):
-        if PlacementFlag.DIPHTHONG not in placement.flags:
-            continue
-        sec = placement.secondary
-        if sec is None:
-            continue
-        if (placement.row, placement.col) != (sec.row, sec.col):
-            continue
-        demoted = replace(
-            placement, flags=placement.flags - diphthong, secondary=None
-        )
-        placements[seg] = demoted
-        occupied.setdefault((demoted.row, demoted.col), []).append(seg)
-
-
 def compute_placements(
     segs: list[str],
     profile: VowelProfile,
@@ -1260,7 +1235,6 @@ def compute_placements(
         if PlacementFlag.DIPHTHONG not in placement.flags:
             occupied.setdefault((placement.row, placement.col), []).append(seg)
     _snap_diphthong_secondaries(placements, occupied)
-    _demote_degenerate_diphthongs(placements, occupied)
     for key in occupied:
         occupied[key].sort(key=lambda s: (-int(placements[s].confidence), s))
     return occupied, placements
@@ -1319,12 +1293,10 @@ def _snap_diphthong_secondaries(
         forbid: tuple[int, int] | None = None,
     ) -> VowelPlacement:
         """Snap ``endpoint`` to the closest matching monophthong
-        cell. If ``forbid`` is set, the snap target must NOT
-        equal that ``(row, col)``; prevents the diphthong's
-        secondary from collapsing onto its primary's snapped
-        position, which would make the contour degenerate (and so
-        demote it to a monophthong). Falls through to the original
-        endpoint when no acceptable candidate exists.
+        cell. If ``forbid`` is set, the snap target prefers any
+        other cell, so the diphthong's secondary does not collapse
+        onto its primary's snapped position. Falls through to the
+        original endpoint when its backness group has no candidate.
         """
         group = _BACKNESS_GROUP_BY_COL.get(endpoint.col)
         if group is None:
@@ -1346,49 +1318,32 @@ def _snap_diphthong_secondaries(
         return replace(endpoint, row=new_row, col=new_col)
 
     for seg, placement in list(placements.items()):
-        if PlacementFlag.DIPHTHONG not in placement.flags:
+        sec = placement.secondary
+        if sec is None:
             continue
         new_primary = _snap_endpoint(placement)
-        new_secondary = (
-            _snap_endpoint(
-                placement.secondary,
-                forbid=(new_primary.row, new_primary.col),
-            )
-            if placement.secondary is not None
-            else None
+        new_secondary = _snap_endpoint(
+            sec, forbid=(new_primary.row, new_primary.col)
         )
-        # Degeneracy check: if even with the forbid constraint
-        # the secondary collapses onto the primary (only one
-        # candidate cell exists in the secondary's backness
-        # group and it is the primary's), prefer the ORIGINAL
-        # secondary position so the two halves stay in distinct
-        # cells rather than collapsing to one. If the primary
-        # itself was what snapped onto the original secondary
-        # (e.g. Hong Kong Cantonese / Mianmin /ou/ when /u/ is
-        # the only back monophthong), revert the primary too so
-        # the contour is not falsely demoted into /u/'s cell.
-        if (
-            new_secondary is not None
-            and (new_secondary.row, new_secondary.col)
-            == (new_primary.row, new_primary.col)
-            and placement.secondary is not None
+        # The forbid constraint is not enough when the primary's snapped
+        # cell is the only candidate in the secondary's backness group.
+        # Keep the halves distinct by falling back to the pre-snap
+        # secondary; if the primary snapped onto that very cell (Hong
+        # Kong Cantonese / Mianmin /ou/ when /u/ is the only back
+        # monophthong), keep the whole pre-snap placement. Both halves
+        # therefore always land in distinct cells, the guarantee
+        # :py:func:`_apply_diphthong_secondary` established before the
+        # snap, so a contour never collapses into a monophthong's cell.
+        if (new_secondary.row, new_secondary.col) == (
+            new_primary.row,
+            new_primary.col,
         ):
-            if (placement.secondary.row, placement.secondary.col) != (
-                new_primary.row,
-                new_primary.col,
-            ):
-                new_secondary = placement.secondary
+            if (sec.row, sec.col) != (new_primary.row, new_primary.col):
+                new_secondary = sec
             else:
-                new_primary = placement
-                new_secondary = placement.secondary
-        if (new_primary.row, new_primary.col) != (
-            placement.row,
-            placement.col,
-        ) or new_secondary is not placement.secondary:
-            placements[seg] = replace(
-                new_primary,
-                secondary=new_secondary,
-            )
+                new_primary, new_secondary = placement, sec
+        if new_primary is not placement or new_secondary is not sec:
+            placements[seg] = replace(new_primary, secondary=new_secondary)
 
 
 def vowel_grid_pos(
@@ -1399,7 +1354,8 @@ def vowel_grid_pos(
     """Return a :py:class:`VowelPlacement` for a single vowel.
 
     Columns 0-5 map to (front-unr, front-rnd, central-unr,
-    central-rnd, back-unr, back-rnd). Rows 0-5 map to
+    central-rnd, back-unr, back-rnd) and 6-8 to the neutral-round
+    (front, central, back) slots. Rows 0-6 map to
     :py:data:`ROW_LABELS`. ``feats`` keys are case-normalized
     internally so the caller may pass raw inventory feats
     (PascalCase) or pre-normalized lowercase feats; both produce

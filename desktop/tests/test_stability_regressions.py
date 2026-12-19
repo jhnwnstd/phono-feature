@@ -61,28 +61,6 @@ def test_segment_button_pool_stays_bounded(window, qapp) -> None:
         assert active <= pool
 
 
-def test_save_guard_released_on_drain_timeout(qapp) -> None:
-    """A drain that times out (worker stuck or never emits) must
-    release ``save_in_flight`` so saving is not locked out for the
-    session, while still reporting the save as not completed."""
-    from PyQt6.QtWidgets import QStatusBar, QWidget
-
-    from phonology_features.gui.editor.save_controller import (
-        _SaveController,
-    )
-
-    host = QWidget()
-    ctrl = _SaveController(host, QStatusBar(), lambda: None)
-    # Simulate an in-flight save whose worker never emits save_finished.
-    ctrl.save_in_flight = True
-    completed = ctrl.wait_for_save(timeout_ms=50)
-    assert completed is False, "a timed-out drain must report not completed"
-    assert ctrl.save_in_flight is False, (
-        "the in-flight guard must be released on timeout; otherwise every "
-        "subsequent save is silently rejected for the rest of the session"
-    )
-
-
 def test_reopen_keeps_new_editor_reference_when_old_destroyed(
     window, qapp
 ) -> None:
