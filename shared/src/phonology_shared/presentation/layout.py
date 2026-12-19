@@ -262,6 +262,8 @@ def plan_seg_layout(
     min_spillover_groups: int = 4,
     max_col_height_ratio: float = 1.5,
     max_group_height_ratio: float = 1.75,
+    max_col_width_ratio: float = 2.2,
+    min_height_saving: int = 60,
 ) -> SegLayoutPlan:
     """Compute the complete segment-pane layout (main flow + spillover)
     given the pane size, the vowel chart's local rect, and per-group
@@ -369,6 +371,15 @@ def plan_seg_layout(
         min_ch = min(col_heights)
         if min_ch <= 0 or bounding > max_col_height_ratio * min_ch:
             return 0, [], 1
+        spill_widths = [group_widths[idx] for idx in spill_indices]
+        col_widths = [
+            max(spill_widths[i] for i in range(k) if assignment[i] == col_idx)
+            for col_idx in range(n_cols)
+        ]
+        min_cw = min(col_widths)
+        max_cw = max(col_widths)
+        if min_cw <= 0 or max_cw > max_col_width_ratio * min_cw:
+            return 0, [], 1
         return bounding, assignment, 0
 
     def main_flow_h_for(k: int) -> int:
@@ -381,8 +392,10 @@ def plan_seg_layout(
 
     # Step 3+6: try k=0 first (no spillover); if it fits, done.
     # Then try n_cols from n_cols_max down to 2, requiring at least
-    # two contiguous groups per column and balanced heights.
-    if main_flow_h_for(0) <= pane_h and chart_bottom <= pane_h:
+    # two contiguous groups per column, balanced heights/widths, and
+    # meaningful vertical height saved over plain vertical stacking.
+    raw_total_h = max(main_flow_h_for(0), chart_bottom)
+    if raw_total_h <= pane_h:
         return empty_plan
 
     min_k_floor = max(1, min_spillover_groups)
@@ -393,7 +406,8 @@ def plan_seg_layout(
             bounding, assignment, rejected = spillover_for(k, n_cols)
             if rejected:
                 continue
-            if total_h_for(k, bounding) <= pane_h:
+            tot_h = total_h_for(k, bounding)
+            if tot_h <= pane_h and (raw_total_h - tot_h) >= min_height_saving:
                 spill_top = max(main_flow_h_for(k), chart_bottom)
                 best_plan = SegLayoutPlan(
                     main_groups=tuple(group_names[: n - k]),

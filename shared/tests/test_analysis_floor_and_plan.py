@@ -385,7 +385,7 @@ def test_plan_steps_down_columns_for_wide_groups() -> None:
     plan = L.plan_seg_layout(
         names,
         _heights([100, 100, 50, 50, 50, 50]),
-        [300, 300, 300, 100, 100, 100],
+        [300, 300, 300, 180, 180, 180],
         pane_w=800,
         pane_h=320,
         chart_rect=None,
@@ -489,5 +489,46 @@ def test_plan_fuzz_preserves_all_layout_invariants() -> None:
             col_hs.append(sum(s_hs[i] for i in idxs))
         assert max(col_hs) <= 1.5 * min(col_hs)
         assert max(s_hs) <= 1.75 * min(s_hs)
+        col_ws = [
+            max(s_ws[i] for i in range(len(s_ws)) if assign[i] == c)
+            for c in range(nc)
+        ]
+        assert max(col_ws) <= 2.2 * min(col_ws)
         cb = chart_rect[1] + chart_rect[3] if chart_rect else 0
-        assert max(sum(hs[:n_main]), cb) + max(col_hs) <= ph
+        tot = max(sum(hs[:n_main]), cb) + max(col_hs)
+        assert tot <= ph
+        assert (max(sum(hs), cb) - tot) >= 60
+
+
+def test_plan_rejects_skewed_column_widths_and_tiny_savings() -> None:
+    """Spillover gracefully degrades to vertical scrolling when one
+    column would be much wider than its neighbor or when spilling
+    saves less than a full row height."""
+    # g0, g1 are too wide to spill (> col_w=392), so only g2..g5 can
+    # spill, putting g2 (350px) beside g4, g5 (100px): ratio 3.5 > 2.2.
+    wide_skew = L.plan_seg_layout(
+        _names(6),
+        _heights([100, 100, 60, 60, 60, 60]),
+        [450, 450, 350, 100, 100, 100],
+        pane_w=800,
+        pane_h=350,
+        chart_rect=None,
+        min_col_w=380,
+        spillover_gutter=16,
+    )
+    assert wide_skew.spillover_groups == ()
+
+    # Saving only 40px (< 60px threshold): 4 x 40 = 160 raw, chart
+    # pushes spillover down to y=40, giving 40 + 80 = 120 (saves 40).
+    tiny_save = L.plan_seg_layout(
+        _names(4),
+        _heights([40, 40, 40, 40]),
+        [120, 120, 120, 120],
+        pane_w=800,
+        pane_h=150,
+        chart_rect=(480, 0, 320, 40),
+        min_col_w=380,
+        spillover_gutter=16,
+        min_height_saving=60,
+    )
+    assert tiny_save.spillover_groups == ()

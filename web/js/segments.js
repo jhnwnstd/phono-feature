@@ -572,6 +572,15 @@ function rebalanceSegmentSpillover(vowelsEl, vowelsFloating) {
     // planner is the only source now. Pre-bridge there is no plan, so
     // the consonant rows keep the CSS default layout until it is in.
     if (!state.bridge) return;
+    // Narrow viewports collapse .seg-spillover to a single column via
+    // @media (max-width: 1056px); skip spillover work so groups stay
+    // in a plain vertical stack without wasted DOM churn.
+    if (
+        window.matchMedia
+        && window.matchMedia("(max-width: 1056px)").matches
+    ) {
+        return;
+    }
 
     const pad = _segGridPadding(grid);
     const paneW = Math.max(0, Math.floor(grid.clientWidth - pad.left - pad.right));
