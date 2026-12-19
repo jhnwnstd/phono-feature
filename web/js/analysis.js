@@ -8,7 +8,13 @@
  * See ``segments.js`` for the mutual dependency between the two.
  */
 import { LIMITS, MODE, cloneFeatureSpec, emptyFeatureSpec } from "./config.js";
-import { STATUS_KIND, callBridge, nodes, setStatus } from "./infra.js";
+import {
+    STATUS_KIND,
+    bridgeErrorMessage,
+    callBridge,
+    nodes,
+    setStatus,
+} from "./infra.js";
 import { createRasterizedLabel } from "./measure.js";
 import { relayoutSegments } from "./segments.js";
 import { state } from "./state.js";
@@ -323,6 +329,10 @@ const MODE_HANDLERS = Object.freeze({
 // Run analysis for the current mode. No-op pre-bridge; the boot
 // path triggers a final run once the bridge attaches.
 export function runAnalysis() {
+    if (state.debounce_timer !== null) {
+        clearTimeout(state.debounce_timer);
+        state.debounce_timer = null;
+    }
     if (!state.bridge) return;
     MODE_HANDLERS[state.mode](++state.analysis_token);
 }
@@ -463,9 +473,9 @@ function runFeatToSeg(token) {
  *  developer triage; the statusbar shows the friendlier summary.
  */
 function _surfaceBridgeFailure(callName, err) {
-    const msg = err && err.message ? err.message : String(err);
     console.error(`bridge ${callName} failed:`, err);
-    setStatus(`Analysis failed: ${msg.split("\n")[0]}`, STATUS_KIND.error);
+    const summary = bridgeErrorMessage(err, "unexpected error");
+    setStatus(`Analysis failed: ${summary}`, STATUS_KIND.error);
 }
 
 // Push the shared view-model's per-tab payload into the analysis pane.
@@ -563,11 +573,19 @@ export function getActiveAnalysisPanel() {
     return nodes.analysisContentClass;
 }
 
+/** Suggested completion segments that currently have a visible button
+ *  in the grid (hidden classes are excluded). */
+function _visibleSuggestedSegments() {
+    return (state.last_suggested || []).filter(
+        (seg) => state.seg_buttons.has(seg),
+    );
+}
+
 /** Sync the analysis pane's Complete class and Copy buttons. */
 export function syncAnalysisActionButtons() {
     if (nodes.analysisCompleteBtn) {
         const count = state.mode === MODE.SEG_TO_FEAT
-            ? (state.last_suggested || []).length
+            ? _visibleSuggestedSegments().length
             : 0;
         nodes.analysisCompleteBtn.hidden = count === 0;
         if (count > 0) {
@@ -629,7 +647,9 @@ export function restoreClearUndo() {
     nodes.segPanel.dataset.active = isS2F ? "true" : "false";
     nodes.featPanel.dataset.active = isS2F ? "false" : "true";
 
-    state.selected_segments = snap.selected_segments.slice();
+    state.selected_segments = snap.selected_segments.filter(
+        (seg) => state.seg_buttons.has(seg),
+    );
     state.selected_features = cloneFeatureSpec(snap.selected_features);
     state.saved_seg_state = [];
     state.saved_feat_state = emptyFeatureSpec();
@@ -651,12 +671,11 @@ export function restoreClearUndo() {
     relayoutSegments();
 }
 
-/** Append any missing suggested completion segments and re-analyze. */
+/** Append any missing visible suggested completion segments and re-analyze. */
 export function completeNaturalClass() {
     if (state.mode !== MODE.SEG_TO_FEAT) return;
-    const additions = state.last_suggested || [];
+    const additions = _visibleSuggestedSegments();
     if (!additions.length) return;
-    clearUndoSnapshot();
     const existing = new Set(state.selected_segments);
     let changed = false;
     for (const seg of additions) {
@@ -667,6 +686,7 @@ export function completeNaturalClass() {
         }
     }
     if (!changed) return;
+    clearUndoSnapshot();
     triggerHaptic();
     _applySegmentStates(
         (seg) => (existing.has(seg) ? "selected" : "default"),

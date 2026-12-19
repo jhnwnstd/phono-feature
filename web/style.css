@@ -781,9 +781,10 @@ dialog input[type="text"]:focus-visible {
 }
 
 /* Spillover columns for large-inventory consonant groups.
-   main.js:rebalanceSegmentSpillover writes --seg-spillover-cols
-   (1-4) via the shared plan_seg_layout bridge; each spilled
-   .seg-group gets an inline grid-column assignment. */
+   segments.js:rebalanceSegmentSpillover writes --seg-spillover-cols
+   via the shared plan_seg_layout bridge and wraps each destination
+   column in an independent .seg-spillover-col stack so CSS Grid's
+   row auto-placement cannot misalign columns or stretch rows. */
 .seg-spillover {
   display: grid;
   grid-template-columns: repeat(
@@ -794,6 +795,11 @@ dialog input[type="text"]:focus-visible {
   margin-top: 0;
   align-items: start;
   justify-content: start;
+}
+.seg-spillover-col {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
 }
 
 /* Tactile press feedback & crisp short transitions for interactive
@@ -835,6 +841,7 @@ dialog input[type="text"]:focus-visible {
     overflow: auto;
   }
   .seg-spillover { grid-template-columns: 1fr; }
+  .seg-spillover > .seg-spillover-col { grid-column: 1; }
   .seg-spillover > .seg-group { grid-column: 1 !important; }
   .seg-vowels {
     max-width: 100%;

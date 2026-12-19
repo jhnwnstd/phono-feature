@@ -240,3 +240,103 @@ def test_prenasalized_affricate_reaches_the_multiset_despite_collapse():
     # The affricate's own closure / release structure is subsumed by
     # Affricates, not scattered.
     assert "ndz" not in groups.get("Plosives", [])
+
+
+def test_rising_diphthong_routes_to_vowels_not_semivowels():
+    """Rising diphthongs and triphthongs have a ``[+syllabic,
+    -consonantal]`` phase even when their collapsed bundle keeps the
+    initial glide's ``[-syllabic]``. They must route to ``Vowels``,
+    never ``Semivowels``, while syllabic consonants
+    (``[+syllabic, +consonantal]``) remain consonants."""
+    feats = [
+        "Consonantal",
+        "Sonorant",
+        "Continuant",
+        "Nasal",
+        "DelRel",
+        "Syllabic",
+        "Approximant",
+    ]
+    segs = {
+        "i̯a": {
+            "Consonantal": "-",
+            "Sonorant": "+",
+            "Continuant": "+",
+            "Nasal": "-",
+            "DelRel": "-",
+            "Syllabic": "-",  # collapse kept the glide onset
+            "Approximant": "+",
+        },
+        "i̯ai̯": {
+            "Consonantal": "-",
+            "Sonorant": "+",
+            "Continuant": "+",
+            "Nasal": "-",
+            "DelRel": "-",
+            "Syllabic": "-",  # collapse kept the glide onset
+            "Approximant": "+",
+        },
+        "m̩": {
+            "Consonantal": "+",
+            "Sonorant": "+",
+            "Continuant": "-",
+            "Nasal": "+",
+            "DelRel": "-",
+            "Syllabic": "+",
+            "Approximant": "-",
+        },
+        "n̩dʒ": {
+            "Consonantal": "+",
+            "Sonorant": "+",
+            "Continuant": "-",
+            "Nasal": "+",
+            "DelRel": "+",
+            "Syllabic": "+",
+            "Approximant": "-",
+        },
+        "j": {
+            "Consonantal": "-",
+            "Sonorant": "+",
+            "Continuant": "+",
+            "Nasal": "-",
+            "DelRel": "-",
+            "Syllabic": "-",
+            "Approximant": "+",
+        },
+        "a": {
+            "Consonantal": "-",
+            "Sonorant": "+",
+            "Continuant": "+",
+            "Nasal": "-",
+            "DelRel": "-",
+            "Syllabic": "+",
+            "Approximant": "+",
+        },
+    }
+    inv = Inventory.from_grid(
+        name="t",
+        features=feats,
+        segments=segs,
+        metadata={
+            "segment_sequences": {
+                "i̯a": {"Syllabic": ["-", "+"]},
+                "i̯ai̯": {"Syllabic": ["-", "+", "-"]},
+                "n̩dʒ": {
+                    "Syllabic": ["+", "-"],
+                    "Sonorant": ["+", "-"],
+                    "Nasal": ["+", "-"],
+                },
+            }
+        },
+    )
+    groups = FeatureEngine(inv).grouped_segments
+    assert "i̯a" in groups.get("Vowels", [])
+    assert "i̯a" not in groups.get("Semivowels", [])
+    assert "i̯ai̯" in groups.get("Vowels", [])
+    assert "i̯ai̯" not in groups.get("Semivowels", [])
+    assert "j" in groups.get("Semivowels", [])
+    assert "m̩" in groups.get("Nasals", [])
+    assert "m̩" not in groups.get("Vowels", [])
+    assert "n̩dʒ" not in groups.get("Vowels", [])
+    assert "n̩dʒ" in groups.get("Nasals", [])
+    assert "n̩dʒ" in groups.get("Affricates", [])

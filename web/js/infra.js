@@ -305,7 +305,9 @@ export function callBridge(fnName, ...args) {
 // surfaces the whole traceback in ``.message``; take the last line
 // and strip the ``PkgA.ErrorClass:`` prefix.
 export function bridgeErrorMessage(e, fallback) {
-    const raw = e && e.message ? String(e.message) : "";
+    const raw = e && e.message
+        ? String(e.message)
+        : (typeof e === "string" ? e : "");
     const lines = raw.split("\n").map((s) => s.trim()).filter(Boolean);
     if (lines.length === 0) return fallback;
     let last = lines[lines.length - 1];

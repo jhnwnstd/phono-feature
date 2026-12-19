@@ -29,6 +29,7 @@ from phonology_features.gui.themed_widgets import (
     _match_mode_btn_style,
     toolbar_chrome_qss,
 )
+from phonology_shared.presentation import chart_style
 from phonology_shared.presentation.constants import scrollbar_style
 from phonology_shared.presentation.mode_logic import (
     palette_toggle_tooltip,
@@ -409,6 +410,7 @@ class ThemeController:
         :py:meth:`apply`.
         """
         m = self._main
+        set_css(m.seg_filter_btn, _clear_btn_style())
         set_css(m.clear_seg_btn, _clear_btn_style())
         set_css(m.clear_feat_btn, _clear_btn_style())
         set_css(m.undo_seg_btn, self.undo_btn_style())
@@ -425,6 +427,11 @@ class ThemeController:
             ):
                 if bar is not None:
                     set_css(bar, sb_qss)
+        set_css(
+            m._vocoid_label,
+            f"color: {C['text_dim']}; letter-spacing: "
+            f"{chart_style.SEG_GROUP_HEADER_LETTER_SPACING_PX}px;",
+        )
         set_css(m.seg_hint, f"color: {C['text_dim']};")
 
     def _restyle_feature_cards(self) -> None:

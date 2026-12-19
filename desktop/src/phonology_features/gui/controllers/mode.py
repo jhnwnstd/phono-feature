@@ -214,7 +214,13 @@ class ModeController:
            comparison here saves the Python call overhead too.
         """
         is_s2f = self.mode == Mode.SEG_TO_FEAT
-        restore_segs = set(self.saved_seg_state) if is_s2f else set()
+        ordered_segs: list[str] = []
+        seen: set[str] = set()
+        if is_s2f:
+            for seg in self.saved_seg_state:
+                if seg in self._w._seg_buttons and seg not in seen:
+                    ordered_segs.append(seg)
+                    seen.add(seg)
         self._w._selected_segments.clear()
         if not is_s2f and self.saved_feat_state:
             # FEAT mode with a non-empty query: defer all visual
@@ -227,12 +233,14 @@ class ModeController:
                     if btn.isChecked():
                         btn.setChecked(False)
             return
+        # Preserve the exact selection order from ``saved_seg_state``
+        # rather than iterating ``_seg_buttons`` insertion order.
+        self._w._selected_segments.extend(ordered_segs)
         # A glyph maps to its placement INSTANCES (a multi-membership
         # consonant renders in several manner rows); fan the state out to
         # every instance so its rows never disagree.
         for seg, btns in self._w._seg_buttons.items():
-            if seg in restore_segs:
-                self._w._selected_segments.append(seg)
+            if seg in seen:
                 for btn in btns:
                     if btn._state != SegmentState.SELECTED:
                         btn.set_state(SegmentState.SELECTED)

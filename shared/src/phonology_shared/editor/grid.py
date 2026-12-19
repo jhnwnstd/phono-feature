@@ -18,6 +18,7 @@ from typing import Any
 
 from phonology_shared.chart.segment_classes import validate_class_caps
 from phonology_shared.data.inventory import (
+    VALID_VALUES,
     Inventory,
     ValidationError,
     canonicalize_feature_label,
@@ -238,12 +239,34 @@ def confirm_remove_feature_prompt(feat: str) -> str:
     return f"Remove feature '{feat}'?"
 
 
+def _is_valid_contour_tier(tier: Any) -> bool:
+    """True when ``tier`` is a non-empty list/tuple over ``VALID_VALUES``.
+
+    Guards :py:func:`_reconcile_contour_metadata` so malformed tiers
+    (nested lists, empty lists, non-alphabet tokens) pass through to
+    :py:meth:`Inventory.parse` untouched instead of being silently
+    dropped or causing a ``TypeError``.
+    """
+    return (
+        isinstance(tier, (list, tuple))
+        and bool(tier)
+        and all(isinstance(v, str) and v in VALID_VALUES for v in tier)
+    )
+
+
+def _is_valid_secondary_bundle(bundle: Mapping[str, Any]) -> bool:
+    """True when every value in ``bundle`` is a valid feature string."""
+    return all(
+        isinstance(v, str) and v in VALID_VALUES for v in bundle.values()
+    )
+
+
 def _reconcile_contour_metadata(
     metadata: Mapping[str, Any],
     features: Sequence[str],
     segments: Mapping[str, Mapping[str, str]],
 ) -> dict[str, Any]:
-    """Prune stale contour metadata after grid edits or deletions.
+    """Reconcile contour metadata after grid edits or deletions.
 
     Both editors carry loaded ``metadata`` (including PHOIBLE's
     ``segment_sequences`` and ``segment_secondary`` channels) through
@@ -255,11 +278,19 @@ def _reconcile_contour_metadata(
 
     Entries whose segment was removed, whose feature was removed, or
     whose sequence onset (index ``0``) no longer matches the grid cell
-    are dropped. Unedited contour segments keep their exact metadata.
-    When ``segment_sequences`` is present, any ``(segment, feature)``
-    dropped for a changed onset is also removed from
-    ``segment_secondary`` so the vowel chart does not keep a stale
-    diphthong arrow. Malformed non-mapping values are preserved so
+    are dropped from ``segment_sequences``. Unedited contour segments
+    keep their exact metadata. When ``segment_sequences`` is present
+    and valid for a segment, its ``segment_secondary`` entry is rebuilt
+    as the full final-state offset bundle (``grid_bundle`` overridden
+    with each surviving multi-phase feature's final value), matching
+    :py:func:`phonology_shared.editor.providers._offset_bundles` and
+    :py:func:`phonology_shared.chart.vowels._apply_diphthong_secondary`.
+    Deleting a key from a full ``segment_secondary`` bundle would turn
+    that feature into ``"0"`` (underspecified) and misplace the
+    diphthong's second endpoint on the vowel chart. If no multi-phase
+    feature survives for that segment, its ``segment_secondary`` entry
+    is dropped so it renders as a monophthong. Malformed values and
+    colliding canonical keys are preserved so
     :py:meth:`Inventory.parse` still reports validation errors.
     """
     out = dict(metadata)
@@ -277,32 +308,48 @@ def _reconcile_contour_metadata(
     }
 
     stale_pairs: set[tuple[str, str]] = set()
+    surviving_contours: dict[str, dict[str, str]] = {}
+    seq_collided_or_malformed: set[str] = set()
     if isinstance(raw_seqs, Mapping):
         cleaned_seqs: dict[str, Any] = {}
+        seq_counts: dict[str, int] = {}
+        for seg, seq_bundle in raw_seqs.items():
+            if isinstance(seq_bundle, Mapping):
+                c_seg = canonicalize_segment_label(str(seg))
+                seq_counts[c_seg] = seq_counts.get(c_seg, 0) + 1
         for seg, seq_bundle in raw_seqs.items():
             if not isinstance(seq_bundle, Mapping):
                 cleaned_seqs[str(seg)] = seq_bundle
                 continue
             c_seg = canonicalize_segment_label(str(seg))
+            if seq_counts.get(c_seg, 0) > 1:
+                seq_collided_or_malformed.add(c_seg)
+                cleaned_seqs[str(seg)] = seq_bundle
+                continue
             grid_bundle = canon_segs.get(c_seg)
             if grid_bundle is None:
                 continue
             kept_feats: dict[str, Any] = {}
+            contours_for_seg: dict[str, str] = {}
             for feat, tier in seq_bundle.items():
                 c_feat = normalize_feature_key(str(feat))
                 declared_feat = declared_by_canon.get(c_feat)
                 if declared_feat is None:
                     continue
-                if (
-                    isinstance(tier, (list, tuple))
-                    and tier
-                    and grid_bundle.get(declared_feat, "0") != str(tier[0])
-                ):
+                if not _is_valid_contour_tier(tier):
+                    seq_collided_or_malformed.add(c_seg)
+                    kept_feats[str(feat)] = tier
+                    continue
+                if grid_bundle.get(declared_feat, "0") != str(tier[0]):
                     stale_pairs.add((c_seg, c_feat))
                     continue
                 kept_feats[str(feat)] = tier
+                if len(tier) > 1:
+                    contours_for_seg[declared_feat] = str(tier[-1])
             if kept_feats:
                 cleaned_seqs[str(seg)] = kept_feats
+            if c_seg not in seq_collided_or_malformed:
+                surviving_contours[c_seg] = contours_for_seg
         if cleaned_seqs:
             out["segment_sequences"] = cleaned_seqs
         else:
@@ -310,12 +357,30 @@ def _reconcile_contour_metadata(
 
     if isinstance(raw_sec, Mapping):
         cleaned_sec: dict[str, Any] = {}
+        sec_counts: dict[str, int] = {}
+        for seg, sec_bundle in raw_sec.items():
+            if isinstance(sec_bundle, Mapping):
+                c_seg = canonicalize_segment_label(str(seg))
+                sec_counts[c_seg] = sec_counts.get(c_seg, 0) + 1
         for seg, sec_bundle in raw_sec.items():
             if not isinstance(sec_bundle, Mapping):
                 cleaned_sec[str(seg)] = sec_bundle
                 continue
             c_seg = canonicalize_segment_label(str(seg))
-            if c_seg not in canon_segs:
+            if sec_counts.get(c_seg, 0) > 1:
+                cleaned_sec[str(seg)] = sec_bundle
+                continue
+            grid_bundle = canon_segs.get(c_seg)
+            if grid_bundle is None:
+                continue
+            if c_seg in surviving_contours and _is_valid_secondary_bundle(
+                sec_bundle
+            ):
+                contours_for_seg = surviving_contours[c_seg]
+                if contours_for_seg:
+                    rebuilt = dict(grid_bundle)
+                    rebuilt.update(contours_for_seg)
+                    cleaned_sec[str(seg)] = rebuilt
                 continue
             kept_sec: dict[str, Any] = {}
             for feat, val in sec_bundle.items():

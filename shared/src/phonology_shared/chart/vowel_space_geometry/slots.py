@@ -198,10 +198,10 @@ def anchor_group_key(chart_x: float) -> int:
 def resolve_pair_shift_conflicts(
     cells: list[VowelChartCell],
 ) -> list[VowelChartCell]:
-    """Elevate ``cell.pair_shift_px`` on same-anchor opposite-side
-    pairs where the canonical
+    """Elevate ``cell.pair_shift_px`` on same-anchor cells where the
+    canonical
     :py:data:`~phonology_shared.presentation.constants.VOWEL_PAIR_SHIFT_PX`
-    would not keep the two mates tangent.
+    would not keep them tangent.
 
     Same-``chart_x`` + opposite ``pair_side`` cells render at
     ``cx*dw ± pair_shift_px``. They overlap iff the sum of their
@@ -210,6 +210,14 @@ def resolve_pair_shift_conflicts(
     cells (68 px each) overshoot by ~33 px. Elevating
     ``pair_shift_px`` on both members to
     ``(half_a + half_b + gap) / 2`` makes them tangent.
+
+    When a neutral-round cell (``pair_side == 0``) also shares the
+    anchor (all three rounding states populated at one row +
+    backness), each flanking cell is only ``1 * pair_shift_px`` from
+    the centre cell, so it must clear ``half_flank + half_center +
+    gap``. Only the flanking cells (``pair_side != 0``) need their
+    shift elevated; clearing both sides against the centre cell
+    guarantees the two flanks stay strictly apart as well.
     """
     canonical = float(VOWEL_PAIR_SHIFT_PX)
     rows: dict[int, list[int]] = {}
@@ -224,17 +232,28 @@ def resolve_pair_shift_conflicts(
         for grouped in groups.values():
             if len(grouped) < 2:
                 continue
+            has_center = any(cells[k].pair_side == 0 for k in grouped)
             for i_idx, ai in enumerate(grouped):
                 for bi in grouped[i_idx + 1 :]:
                     a, b = cells[ai], cells[bi]
-                    if a.pair_side * b.pair_side >= 0:
+                    dist_sides = abs(a.pair_side - b.pair_side)
+                    if dist_sides == 0:
+                        continue
+                    if has_center and dist_sides == 2:
                         continue
                     half_a = _cell_width_px(a) / 2.0
                     half_b = _cell_width_px(b) / 2.0
-                    needed = (half_a + half_b + _INTER_CELL_GAP_PX) / 2.0
+                    needed = (
+                        half_a + half_b + _INTER_CELL_GAP_PX
+                    ) / dist_sides
                     if needed <= canonical:
                         continue
-                    for k in (ai, bi):
+                    targets = (
+                        tuple(k for k in (ai, bi) if cells[k].pair_side != 0)
+                        if dist_sides == 1
+                        else (ai, bi)
+                    )
+                    for k in targets:
                         cur = updated.get(k, 0.0)
                         if needed > cur:
                             updated[k] = needed

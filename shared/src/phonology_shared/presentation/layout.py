@@ -190,6 +190,64 @@ class SegLayoutPlan:
     spillover_rect: tuple[int, int, int, int]
 
 
+def _optimal_contiguous_partition(
+    heights: Sequence[int],
+    n_cols: int,
+    *,
+    min_per_col: int = 2,
+) -> tuple[int, list[int], list[int]] | None:
+    """Partition ``heights`` into ``n_cols`` contiguous slices, each
+    containing at least ``min_per_col`` groups, minimizing the tallest
+    column height.
+
+    Returns ``(max_col_h, assignment, col_heights)`` or ``None`` when
+    there are too few groups to fill every column cleanly.
+    """
+    k = len(heights)
+    if n_cols <= 0 or k < min_per_col * n_cols:
+        return None
+    prefix = [0] * (k + 1)
+    for idx, h in enumerate(heights):
+        prefix[idx + 1] = prefix[idx] + h
+    inf = 10**12
+    dp: list[list[tuple[int, int]]] = [
+        [(inf, -1)] * (k + 1) for _ in range(n_cols + 1)
+    ]
+    dp[0][0] = (0, -1)
+    for col in range(1, n_cols + 1):
+        min_end = min_per_col * col
+        max_end = k - min_per_col * (n_cols - col)
+        for end in range(min_end, max_end + 1):
+            best = (inf, -1)
+            prev_min = min_per_col * (col - 1)
+            prev_max = end - min_per_col
+            for split in range(prev_min, prev_max + 1):
+                prev_max_h, _ = dp[col - 1][split]
+                if prev_max_h >= inf:
+                    continue
+                seg_h = prefix[end] - prefix[split]
+                cand = max(prev_max_h, seg_h)
+                if cand < best[0]:
+                    best = (cand, split)
+            dp[col][end] = best
+    if dp[n_cols][k][0] >= inf:
+        return None
+    cuts: list[tuple[int, int]] = []
+    cur = k
+    for col in range(n_cols, 0, -1):
+        prev = dp[col][cur][1]
+        cuts.append((prev, cur))
+        cur = prev
+    cuts.reverse()
+    assignment = [0] * k
+    col_heights: list[int] = []
+    for col, (lo, hi) in enumerate(cuts):
+        for idx in range(lo, hi):
+            assignment[idx] = col
+        col_heights.append(prefix[hi] - prefix[lo])
+    return max(col_heights), assignment, col_heights
+
+
 def plan_seg_layout(
     group_names: Sequence[str],
     group_heights: Sequence[int],
@@ -202,6 +260,8 @@ def plan_seg_layout(
     max_spillover_cols: int = 4,
     spillover_gutter: int = 8,
     min_spillover_groups: int = 4,
+    max_col_height_ratio: float = 1.5,
+    max_group_height_ratio: float = 1.75,
 ) -> SegLayoutPlan:
     """Compute the complete segment-pane layout (main flow + spillover)
     given the pane size, the vowel chart's local rect, and per-group
@@ -223,14 +283,15 @@ def plan_seg_layout(
     3. **Sweep candidate spill sizes smallest to largest.** Try
        ``k = 0`` (no spillover) first; accept if the whole main flow
        fits in ``pane_h``. Otherwise try ``k >= max(min_spillover_groups,
-       n_cols + 1)`` and pick the smallest that fits, avoiding awkward
-       2-group tails or flat single-row strips.
+       2 * n_cols)`` and pick the smallest that fits, guaranteeing
+       every column holds at least two groups (no lonely tails or flat
+       single-row strips).
 
-    4. **Pack the ``k`` spilled groups via LPT.** Sort by descending
-       natural height, assign each to the currently-shortest column.
-       The tallest column sets the spillover's bounding height. Source
-       order is preserved at render time: the assignment tuple records
-       column membership, not display order.
+    4. **Partition the ``k`` spilled groups contiguously.** Uses exact
+       DP to split the tail into ``n_cols`` unbroken slices of source
+       order (column-major top-to-bottom), minimizing the tallest
+       column height. Rejects plans where column heights or individual
+       group heights inside the spillover block are badly skewed.
 
     5. **Reject plans that overflow a column's width.** Each spillover
        column gets width
@@ -284,33 +345,30 @@ def plan_seg_layout(
     def spillover_for(k: int, n_cols: int) -> tuple[int, list[int], int]:
         """Return ``(bounding_h, assignment_in_source_order,
         rejected_flag)`` for spilling the last ``k`` groups across
-        ``n_cols`` columns.
+        ``n_cols`` contiguous columns.
 
-        ``rejected_flag`` is non-zero when one of the spilled groups
-        is too wide for ``col_w``; the caller skips this ``k``.
+        ``rejected_flag`` is non-zero when a spilled group overflows
+        ``col_w`` or the block fails the column/group balance guards.
         """
         col_w = (pane_w - (n_cols - 1) * spillover_gutter) // n_cols
-        spill_indices = list(range(n - k, n))
+        spill_indices = range(n - k, n)
         # Width check first: if any group is too wide, this k is
         # infeasible regardless of how heights pack.
         for idx in spill_indices:
             if group_widths[idx] > col_w:
                 return 0, [], 1
-        # LPT bin-packing by descending height. ``order`` is indices
-        # into ``spill_indices`` sorted by height descending, stable
-        # tie-break by source order so identical-height groups keep
-        # natural ordering.
-        order = sorted(
-            range(k),
-            key=lambda i: (-group_heights[spill_indices[i]], i),
-        )
-        col_heights = [0] * n_cols
-        assignment = [0] * k
-        for i in order:
-            target_col = min(range(n_cols), key=lambda c: col_heights[c])
-            assignment[i] = target_col
-            col_heights[target_col] += group_heights[spill_indices[i]]
-        bounding = max(col_heights) if col_heights else 0
+        spill_heights = [group_heights[idx] for idx in spill_indices]
+        min_gh = min(spill_heights)
+        max_gh = max(spill_heights)
+        if min_gh <= 0 or max_gh > max_group_height_ratio * min_gh:
+            return 0, [], 1
+        part = _optimal_contiguous_partition(spill_heights, n_cols)
+        if part is None:
+            return 0, [], 1
+        bounding, assignment, col_heights = part
+        min_ch = min(col_heights)
+        if min_ch <= 0 or bounding > max_col_height_ratio * min_ch:
+            return 0, [], 1
         return bounding, assignment, 0
 
     def main_flow_h_for(k: int) -> int:
@@ -322,16 +380,15 @@ def plan_seg_layout(
         return spill_top + spillover_bound
 
     # Step 3+6: try k=0 first (no spillover); if it fits, done.
-    # Then try n_cols from n_cols_max down to 2, requiring enough
-    # groups to form a real multi-row grid (never a lonely 2-group
-    # tail or flat 1-row strip).
+    # Then try n_cols from n_cols_max down to 2, requiring at least
+    # two contiguous groups per column and balanced heights.
     if main_flow_h_for(0) <= pane_h and chart_bottom <= pane_h:
         return empty_plan
 
     min_k_floor = max(1, min_spillover_groups)
     best_plan: SegLayoutPlan | None = None
     for n_cols in range(n_cols_max, 1, -1):
-        start_k = max(min_k_floor, n_cols + 1)
+        start_k = max(min_k_floor, 2 * n_cols)
         for k in range(start_k, n + 1):
             bounding, assignment, rejected = spillover_for(k, n_cols)
             if rejected:
@@ -968,9 +1025,7 @@ def feature_panel_natural_height(
     )
 
     def column_h(names: Sequence[str]) -> int:
-        return sum(
-            FEAT_CARD_CHROME_H + sizes[name] * row_h for name in names
-        )
+        return sum(FEAT_CARD_CHROME_H + sizes[name] * row_h for name in names)
 
     return max(column_h(left_names), column_h(right_names)) + PANEL_CHROME_V
 

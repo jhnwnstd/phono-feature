@@ -169,11 +169,13 @@ class _IssueCodes:
     # IndexError, not a bad answer.
     SEQUENCES_NOT_OBJECT = "sequences.not_object"
     SEQUENCES_BUNDLE_NOT_OBJECT = "sequences.bundle_not_object"
+    SEQUENCES_KEY_COLLISION = "sequences.key_canonical_collision"
     SEQUENCE_NOT_LIST = "sequences.not_list"
     SEQUENCE_EMPTY = "sequences.empty"
     SEQUENCE_VALUE_INVALID = "sequences.value_invalid"
     SECONDARY_NOT_OBJECT = "secondary.not_object"
     SECONDARY_BUNDLE_NOT_OBJECT = "secondary.bundle_not_object"
+    SECONDARY_KEY_COLLISION = "secondary.key_canonical_collision"
     SECONDARY_VALUE_INVALID = "secondary.value_invalid"
 
 

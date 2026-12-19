@@ -822,9 +822,58 @@ class FeatureEngine:
             for eb in uncovered:
                 if not (eb & remaining_without):
                     return True
-            return backtrack(idx + 1, depth, chosen_bits, uncovered, allowed_bits)
+            return backtrack(
+                idx + 1, depth, chosen_bits, uncovered, allowed_bits
+            )
 
-        backtrack(0, 0, 0, excluder_bits, all_remaining[0])
+        # Exact unit propagation on singleton excluders before
+        # backtracking: any constraint covered by only one allowed
+        # candidate MUST be picked in every valid bundle, which bans
+        # its opposite-polarity sibling. Detects unsatisfiable contour
+        # pairs (e.g. outside 'e̞' needing +High and outside 'i' needing
+        # -High) immediately instead of exhausting every branch.
+        forced_bits = 0
+        allowed_start = all_remaining[0]
+        pending = excluder_bits
+        while True:
+            new_forced = 0
+            still_pending: list[int] = []
+            for eb in pending:
+                if eb & forced_bits:
+                    continue
+                opts = eb & allowed_start
+                if not opts:
+                    self._bundle_cache[cache_key] = ()
+                    return ()
+                if not (opts & (opts - 1)):
+                    new_forced |= opts
+                else:
+                    still_pending.append(eb)
+            pending = still_pending
+            if not new_forced:
+                break
+            bits_to_ban = 0
+            rem = new_forced
+            while rem:
+                lsb = rem & -rem
+                if lsb & ~allowed_start:
+                    self._bundle_cache[cache_key] = ()
+                    return ()
+                bits_to_ban |= conflict_mask[lsb.bit_length() - 1]
+                rem ^= lsb
+            if (forced_bits | new_forced) & bits_to_ban:
+                self._bundle_cache[cache_key] = ()
+                return ()
+            forced_bits |= new_forced
+            allowed_start &= ~bits_to_ban
+
+        backtrack(
+            0,
+            forced_bits.bit_count(),
+            forced_bits,
+            pending,
+            allowed_start & ~forced_bits,
+        )
         frozen = tuple(MappingProxyType(b) for b in results)
         # Only memoize complete searches. A capped search returns a
         # truncated tuple; caching it would poison later calls made
@@ -1002,32 +1051,37 @@ class FeatureEngine:
         """Wildcard candidate constraints of ``selected``.
 
         A (feature, value) pair is a wildcard candidate iff no
-        selected segment carries the OPPOSITE explicit value:
+        selected segment is EXCLUSIVELY the opposite explicit value
+        (the exact same ``_minus_excl`` / ``_plus_excl`` sets that
+        wildcard matching subtracts):
 
         - ``(f, '+')`` is a candidate iff
-          ``selected & minus_segs[f] == ∅``: i.e. no member of
-          the selection is explicitly ``-f``.
+          ``selected & _minus_excl[f] == ∅``: i.e. no member of
+          the selection is exclusively ``-f``.
         - ``(f, '-')`` is a candidate iff
-          ``selected & plus_segs[f] == ∅``: i.e. no member is
-          explicitly ``+f``.
+          ``selected & _plus_excl[f] == ∅``: i.e. no member is
+          exclusively ``+f``.
 
-        A feature with no explicit value in the selection (every
-        member is ``'0'``/absent) yields BOTH candidates because
-        neither contradicts. Strict mode silently disqualifies
-        that feature; wildcard keeps both options on the table for
-        the hitting-set search.
+        A contour segment that reaches both ``+`` and ``-`` on ``f``
+        belongs to neither exclusive set, so it matches both
+        polarities under wildcard semantics and disqualifies neither.
+        A feature with no exclusively-specified value in the selection
+        (every member is ``'0'``/absent or contour) yields BOTH
+        candidates because neither contradicts. Strict mode silently
+        disqualifies that feature; wildcard keeps both options on the
+        table for the hitting-set search.
 
         Returns a list of ``(feature, value)`` pairs preserving
         feature-declaration order. List rather than dict because a
         single feature can produce two candidate entries.
         """
-        plus_segs = self.plus_segs
-        minus_segs = self.minus_segs
+        plus_excl = self._plus_excl
+        minus_excl = self._minus_excl
         candidates: list[tuple[str, str]] = []
         for feature in self._inventory.features:
-            if not (selected & minus_segs[feature]):
+            if not (selected & minus_excl[feature]):
                 candidates.append((feature, "+"))
-            if not (selected & plus_segs[feature]):
+            if not (selected & plus_excl[feature]):
                 candidates.append((feature, "-"))
         return candidates
 
@@ -1114,18 +1168,25 @@ class FeatureEngine:
         if mode is MatchMode.WILDCARD:
             # Intersect only FORCED (single-polarity) wildcard
             # candidates, using the exclusive sets that wildcard
-            # matching subtracts. When every member of S is '0' on a
-            # feature, both polarities are mutually exclusive
-            # candidates; intersecting BOTH would pretend a single-
-            # valued bundle can require +f and -f at once and could
-            # yield a bogus empty addition set.
+            # matching subtracts. When every member of S is '0' or
+            # contour on a feature, both polarities are mutually
+            # exclusive candidates; intersecting BOTH would pretend a
+            # single-valued bundle can require +f and -f at once and
+            # could yield a bogus empty addition set. Reading
+            # ``_plus_excl`` / ``_minus_excl`` (not the full
+            # ``plus_segs`` / ``minus_segs``) keeps this in lockstep
+            # with ``_wildcard_candidate_constraints`` and
+            # ``_find_segments_unsorted`` so contour members never
+            # drop a forced polarity or break closure validity.
+            plus_excl = self._plus_excl
+            minus_excl = self._minus_excl
             for feat in self._inventory.features:
-                has_p = bool(selected & plus_segs[feat])
-                has_m = bool(selected & minus_segs[feat])
+                has_p = bool(selected & plus_excl[feat])
+                has_m = bool(selected & minus_excl[feat])
                 if has_p and not has_m:
-                    smallest_class -= self._minus_excl[feat]
+                    smallest_class -= minus_excl[feat]
                 elif has_m and not has_p:
-                    smallest_class -= self._plus_excl[feat]
+                    smallest_class -= plus_excl[feat]
         else:
             for feat, val in self._strict_candidate_constraints(selected):
                 if val == "+":

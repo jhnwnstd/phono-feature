@@ -524,6 +524,16 @@ class GeometryController:
         still gets sized once before the user sees the analysis
         pane at the constructor default.
         """
+        # Pre-show Qt leaves un-laid-out child splitters at their
+        # default 100x30 geometry, so trusting ``total > 0`` before
+        # ``isVisible()`` writes bogus split ratios (and skips the
+        # post-layout retry). Defer until visible so the first real
+        # layout pass sizes both axes cleanly.
+        if not self._w.isVisible():
+            QTimer.singleShot(
+                0, lambda: self.fit_vsplit_after_layout(top_need_h)
+            )
+            return
         available = self._hsplit.width() or (seg_need_w + feat_need_w)
         seg_w, feat_w = layout.distribute_pane_widths(
             available,
@@ -569,7 +579,11 @@ class GeometryController:
         height is still 0 we accept the constructor default rather
         than recurse. Guarded against post-teardown firing since it is
         the ``QTimer.singleShot(0, ...)`` target in two places."""
-        if sip.isdeleted(self._w):
+        if (
+            sip.isdeleted(self._w)
+            or not self._w.isVisible()
+            or self.has_saved_splitter
+        ):
             return
         total = self._vsplit.height()
         if total <= 0:

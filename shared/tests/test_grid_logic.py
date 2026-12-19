@@ -763,8 +763,9 @@ def test_header_highlight_scattered_lights_touched_axes():
 def test_grid_to_inventory_reconciles_stale_contour_metadata():
     """Editing a contour segment's onset cell or deleting a segment /
     feature must prune the matching stale entries from
-    ``segment_sequences`` and ``segment_secondary`` while preserving
-    unedited contour features verbatim."""
+    ``segment_sequences`` while rebuilding ``segment_secondary`` as the
+    full final-state offset bundle (grid bundle + surviving contour
+    offsets) so edited features never vanish as underspecified."""
     inv = grid_to_inventory(
         name="Contour",
         features=["Nasal", "Continuant"],
@@ -795,9 +796,99 @@ def test_grid_to_inventory_reconciles_stale_contour_metadata():
     assert inv.metadata["segment_sequences"] == {
         "mb": {"Continuant": ("-", "+")}
     }
-    assert inv.metadata["segment_secondary"] == {"mb": {"Continuant": "+"}}
+    assert inv.metadata["segment_secondary"] == {
+        "mb": {"Nasal": "-", "Continuant": "+"}
+    }
     assert inv.sequences("mb")["Nasal"] == ("-",)
     assert inv.sequences("mb")["Continuant"] == ("-", "+")
+
+
+def test_grid_to_inventory_diphthong_first_part_edit_preserves_offset():
+    """Editing one contouring feature of a diphthong's onset must not
+    delete that feature from ``segment_secondary`` (which would turn it
+    into ``"0"`` and misplace the second endpoint on the vowel chart).
+    Editing a non-contouring feature must also propagate to the rebuilt
+    offset bundle, and editing away all contours drops the secondary."""
+    from phonology_shared.chart.vowels import (
+        compute_placements,
+        detect_vowel_profile,
+    )
+
+    features = ["High", "Low", "Front", "Back", "Round", "Syllabic"]
+    meta = {
+        "segment_sequences": {
+            "ai": {
+                "High": ["-", "+"],
+                "Low": ["+", "-"],
+                "Front": ["-", "+"],
+            }
+        },
+        "segment_secondary": {
+            "ai": {
+                "High": "+",
+                "Low": "-",
+                "Front": "+",
+                "Back": "-",
+                "Round": "0",
+                "Syllabic": "+",
+            }
+        },
+    }
+    # Edit Front "-" -> "+" (ai -> æi) and Round "0" -> "+".
+    inv = grid_to_inventory(
+        name="Diphthong",
+        features=features,
+        segments=["ai"],
+        cells=[
+            ["-"],  # High (unedited onset)
+            ["+"],  # Low (unedited onset)
+            ["+"],  # Front (edited onset: was "-")
+            ["-"],  # Back (non-contour)
+            ["+"],  # Round (non-contour, edited: was "0")
+            ["+"],  # Syllabic
+        ],
+        metadata=meta,
+    )
+    assert inv.metadata["segment_sequences"] == {
+        "ai": {"High": ("-", "+"), "Low": ("+", "-")}
+    }
+    sec = inv.metadata["segment_secondary"]["ai"]
+    assert sec["Front"] == "+"
+    assert sec["Round"] == "+"
+    assert sec["High"] == "+"
+    assert sec["Low"] == "-"
+    # Chart placement for the edited diphthong keeps the front Close
+    # secondary instead of falling back to a central anchor.
+    seg_feats = {s: dict(b) for s, b in inv.segments.items()}
+    profile = detect_vowel_profile(["ai"], seg_feats)
+    _, placements = compute_placements(
+        ["ai"],
+        profile,
+        seg_feats,
+        segment_secondary=inv.metadata["segment_secondary"],
+    )
+    p = placements["ai"]
+    assert p.secondary is not None
+    assert p.secondary.height is not None and p.secondary.height.value == (
+        "Close"
+    )
+    assert p.secondary.backness is not None and (
+        p.secondary.backness.value == "front"
+    )
+    assert p.secondary.rounding is not None and (
+        p.secondary.rounding.value == "rounded"
+    )
+
+    # Editing away the last contour feature drops both channels.
+    inv_mono = grid_to_inventory(
+        name="Mono",
+        features=features,
+        segments=["ai"],
+        cells=[["+"], ["-"], ["+"], ["-"], ["+"], ["+"]],
+        metadata=meta,
+    )
+    assert "segment_sequences" not in inv_mono.metadata
+    assert "segment_secondary" not in inv_mono.metadata
 
 
 def test_grid_to_inventory_drops_empty_contour_metadata_keys():
@@ -825,6 +916,29 @@ def test_grid_to_inventory_still_rejects_malformed_contour_metadata():
             segments=["mb"],
             cells=[["+"]],
             metadata={"segment_sequences": {"mb": ["+", "-"]}},
+        )
+
+    with pytest.raises(ValidationError):
+        grid_to_inventory(
+            name="BadNestedList",
+            features=["Nasal"],
+            segments=["mb"],
+            cells=[["+"]],
+            metadata={"segment_sequences": {"mb": {"Nasal": [["+"], "-"]}}},
+        )
+
+    with pytest.raises(ValidationError):
+        grid_to_inventory(
+            name="BadCollision",
+            features=["Nasal"],
+            segments=["tsʼ"],
+            cells=[["+"]],
+            metadata={
+                "segment_sequences": {
+                    "ts'": {"Nasal": ["+", "-"]},
+                    "tsʼ": {"Nasal": ["+", "-"]},
+                }
+            },
         )
 
 

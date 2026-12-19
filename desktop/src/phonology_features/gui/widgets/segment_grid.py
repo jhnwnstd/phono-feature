@@ -298,22 +298,30 @@ class SegmentGridWidget(QWidget):
         # the main flow at this widget's bounds; the full "spillover
         # under the chart at full pane width" layout would move the
         # spillover to a separate sibling widget and is deferred.
-        # ``min_col_w`` is the smallest column that hosts a half-width
-        # pair so the existing visual stays familiar.
-        slot_col_w = max(1, (n_cols - 1) // 2) * BTN_W + BTN_GAP
+        # ``min_col_w`` is half the pane width so spillover forms at
+        # most two wide, balanced, contiguous columns rather than
+        # cramped strips on inventories with smaller max group sizes.
+        # Include each header's rendered text width in ``group_widths``
+        # so long manner labels cannot overflow a spillover column.
+        pane_w = max(self.width(), 0)
+        half_pane_col_w = max(BTN_W, (pane_w - 8) // 2)
         group_widths = [
-            best_segment_n_cols(len(segs), n_cols) * BTN_W
-            + max(0, best_segment_n_cols(len(segs), n_cols) - 1) * BTN_GAP
-            for (_, segs), _ in zip(groups_items, group_cols_main, strict=True)
+            max(
+                g_cols * BTN_W + max(0, g_cols - 1) * BTN_GAP,
+                hdr.fontMetrics().horizontalAdvance(hdr.text()) + 8,
+            )
+            for g_cols, hdr in zip(
+                group_cols_main, self._headers, strict=False
+            )
         ]
         layout_plan = layout_mod.plan_seg_layout(
             [name for name, _ in groups_items],
             main_heights,
             group_widths,
-            pane_w=max(self.width(), 0),
+            pane_w=pane_w,
             pane_h=max(available, 0),
             chart_rect=None,
-            min_col_w=slot_col_w,
+            min_col_w=half_pane_col_w,
         )
         # ``main_count`` is the number of groups in single-column main
         # flow at the top. Derived from the plan so the rest of the

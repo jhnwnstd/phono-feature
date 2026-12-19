@@ -1735,9 +1735,11 @@ class InventoryEditor(QMainWindow):
         self._rebuild_table(initial_cells=inventory.segments)
         self._dirty = False
         self._update_title()
+        seg_noun = "segment" if len(self._segments) == 1 else "segments"
+        feat_noun = "feature" if len(self._features) == 1 else "features"
         self._status.showMessage(
-            f"{len(self._segments)} segments \u00d7 "
-            f"{len(self._features)} features."
+            f"{len(self._segments)} {seg_noun} \u00d7 "
+            f"{len(self._features)} {feat_noun}."
         )
 
     # Unsaved changes guard

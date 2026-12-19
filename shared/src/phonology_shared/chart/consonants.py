@@ -1334,16 +1334,6 @@ def group_segments(
     )
     seqs: Mapping[str, Mapping[str, Sequence[str]]] = sequences or {}
 
-    def phase_values(sym: str, feat: str) -> set[str]:
-        """The set of values ``feat`` takes across ``sym``'s whole value
-        sequence. A non-contour feature yields ``{primary_value}``; a
-        contour feature yields every value it traverses, so a membership
-        test (``"+" in phase_values(...)``) reads the whole segment."""
-        tier = seqs.get(sym, {}).get(feat)
-        if tier:
-            return set(tier)
-        return {norm[sym].get(feat, "0")}
-
     active_features: set[str] = set()
     for feats in norm.values():
         for k, v in feats.items():
@@ -1575,13 +1565,16 @@ def group_segments(
     # COLLAPSED ``sonorant``, so a prenasalized affricate whose collapse
     # kept the obstruent value was swallowed into Affricates and never
     # reached Nasals: membership decided by a collapse convention
-    # instead of the tiers.) A vowel-like segment (reaching
-    # ``[+syllabic]`` in some phase, e.g. a rising diphthong) stays on
-    # the single-pick path so it routes to the vowel area, not into
-    # consonant manner rows; a declared class primitive (``rhotic`` /
-    # ``flap`` / ``liquid``), which ``best_primary`` honours as a
-    # definite single class the standard bundle cannot recover, is not
-    # scattered across manner rows. Everything else routes by its reach:
+    # instead of the tiers.) A segment with a vowel phase
+    # (``[+syllabic, -consonantal]`` in some aligned phase, e.g. a
+    # rising diphthong such as ``i̯a``) routes straight to ``Vowels``
+    # instead of reading the collapsed bundle (which may keep an
+    # initial glide's ``[-syllabic]``); syllabic consonants
+    # (``[+syllabic, +consonantal]``) stay on the consonant reach
+    # path. A declared class primitive (``rhotic`` / ``flap`` /
+    # ``liquid``), which ``best_primary`` honours as a definite single
+    # class the standard bundle cannot recover, is not scattered
+    # across manner rows. Everything else routes by its reach:
     # exactly-an-affricate takes the specific class, several classes
     # take the multiset, one class takes that class, and a reach the
     # specs cannot name falls to the positive-evidence ``best_primary``,
@@ -1590,7 +1583,8 @@ def group_segments(
     assignment: dict[str, list[str]] = defaultdict(list)
     multi_reach: dict[str, set[str]] = {}
     for sym, feats in norm.items():
-        reached = reached_classes(feats, seqs.get(sym, {}))
+        seg_seqs = seqs.get(sym, {})
+        reached = reached_classes(feats, seg_seqs)
         # A PLAIN affricate is a segment whose reach beyond Plosives /
         # Fricatives is exactly Affricates. Its closure phase
         # necessarily satisfies the Plosives spec and a fricated
@@ -1615,13 +1609,25 @@ def group_segments(
         if reached - {"Plosives", "Fricatives"} == {"Affricates"}:
             assignment["Affricates"].append(sym)
             continue
-        is_vowelish = "+" in phase_values(sym, "syllabic")
+        syllabic_tier = seg_seqs.get("syllabic")
+        may_be_vowel = (
+            "+" in syllabic_tier
+            if syllabic_tier
+            else feats.get("syllabic", "0") == "+"
+        )
+        has_vowel_phase = may_be_vowel and any(
+            phase.get("syllabic") == "+" and phase.get("consonantal") != "+"
+            for phase in segment_phase_bundles(feats, seg_seqs)
+        )
+        if has_vowel_phase and feats.get("click", "0") != "+":
+            assignment[VOWEL_GROUP_NAME].append(sym)
+            continue
         declared = (
             feats.get("rhotic", "0") == "+"
             or feats.get("flap", "0") == "+"
             or feats.get("liquid", "0") == "+"
         )
-        if not is_vowelish and not declared:
+        if not declared:
             if len(reached) > 1:
                 # Genuine multi-membership (``mb`` reaches Nasals AND
                 # Plosives; a nasal click reaches Clicks AND Nasals):

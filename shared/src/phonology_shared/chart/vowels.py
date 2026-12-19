@@ -1362,14 +1362,25 @@ def _snap_diphthong_secondaries(
         # candidate cell exists in the secondary's backness
         # group and it is the primary's), prefer the ORIGINAL
         # secondary position so the two halves stay in distinct
-        # cells rather than collapsing to one.
+        # cells rather than collapsing to one. If the primary
+        # itself was what snapped onto the original secondary
+        # (e.g. Hong Kong Cantonese / Mianmin /ou/ when /u/ is
+        # the only back monophthong), revert the primary too so
+        # the contour is not falsely demoted into /u/'s cell.
         if (
             new_secondary is not None
             and (new_secondary.row, new_secondary.col)
             == (new_primary.row, new_primary.col)
             and placement.secondary is not None
         ):
-            new_secondary = placement.secondary
+            if (placement.secondary.row, placement.secondary.col) != (
+                new_primary.row,
+                new_primary.col,
+            ):
+                new_secondary = placement.secondary
+            else:
+                new_primary = placement
+                new_secondary = placement.secondary
         if (new_primary.row, new_primary.col) != (
             placement.row,
             placement.col,

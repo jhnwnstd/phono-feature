@@ -395,3 +395,99 @@ def test_plan_steps_down_columns_for_wide_groups() -> None:
     assert plan.n_spillover_cols == 2
     assert len(plan.spillover_groups) == 4
     assert len(plan.spillover_groups) > plan.n_spillover_cols
+
+
+def test_plan_spillover_is_contiguous_never_interleaved() -> None:
+    """Spilled groups partition contiguously column-major (col 0 is an
+    unbroken prefix, col 1 follows) rather than LPT-interleaved."""
+    names = ["Plosives", "Fricatives", "Nasals", "Trills", "Lateral", "Glides"]
+    plan = L.plan_seg_layout(
+        names,
+        _heights([90, 90, 90, 60, 60, 60]),
+        [200, 200, 200, 120, 120, 120],
+        pane_w=800,
+        pane_h=340,
+        chart_rect=None,
+        min_col_w=380,
+        spillover_gutter=16,
+    )
+    assert plan.n_spillover_cols == 2
+    assign = list(plan.spillover_column_assignment)
+    assert assign == sorted(assign)
+    for col in range(plan.n_spillover_cols):
+        idxs = [i for i, c in enumerate(assign) if c == col]
+        assert len(idxs) >= 2
+        assert idxs == list(range(idxs[0], idxs[-1] + 1))
+
+
+def test_plan_rejects_skewed_spillover_heights() -> None:
+    """A spillover block that pairs a tall group with short rows or
+    leaves columns badly imbalanced falls back to clean vertical
+    scrolling instead of producing a lopsided grid."""
+    names = _names(6)
+    plan = L.plan_seg_layout(
+        names,
+        _heights([100, 100, 180, 60, 60, 60]),
+        [150] * 6,
+        pane_w=800,
+        pane_h=400,
+        chart_rect=None,
+        min_col_w=380,
+        spillover_gutter=16,
+    )
+    assert plan.main_groups == tuple(names)
+    assert plan.spillover_groups == ()
+
+
+def test_plan_fuzz_preserves_all_layout_invariants() -> None:
+    """Adversarial fuzz across 500 random geometries confirms every
+    returned spillover plan is complete, ordered, contiguous,
+    balanced, width-safe, and fits within ``pane_h``."""
+    import random
+
+    rng = random.Random(1234)
+    for _ in range(500):
+        n = rng.randint(0, 16)
+        names = _names(n)
+        hs = [rng.choice([30, 60, 90, 120, 180]) for _ in range(n)]
+        ws = [rng.randint(33, 500) for _ in range(n)]
+        pw = rng.randint(200, 1400)
+        ph = rng.randint(100, 900)
+        chart_rect = (
+            (pw - 320, 0, 320, rng.randint(150, 420))
+            if rng.random() < 0.5 and pw >= 600
+            else None
+        )
+        gutter = rng.choice([8, 16])
+        min_col_w = rng.choice([33, 150, max(33, (pw - gutter) // 2)])
+        pl = L.plan_seg_layout(
+            names,
+            hs,
+            ws,
+            pane_w=pw,
+            pane_h=ph,
+            chart_rect=chart_rect,
+            min_col_w=min_col_w,
+            spillover_gutter=gutter,
+        )
+        assert pl.main_groups + pl.spillover_groups == tuple(names)
+        if not pl.spillover_groups:
+            continue
+        n_main = len(pl.main_groups)
+        nc = pl.n_spillover_cols
+        assign = list(pl.spillover_column_assignment)
+        assert assign == sorted(assign)
+        s_hs = hs[n_main:]
+        s_ws = ws[n_main:]
+        col_w = (pw - (nc - 1) * gutter) // nc
+        assert all(w <= col_w for w in s_ws)
+        col_hs = []
+        for c in range(nc):
+            idxs = [i for i, a in enumerate(assign) if a == c]
+            assert len(idxs) >= 2
+            assert idxs == list(range(idxs[0], idxs[-1] + 1))
+            col_hs.append(sum(s_hs[i] for i in idxs))
+        assert max(col_hs) <= 1.5 * min(col_hs)
+        assert max(s_hs) <= 1.75 * min(s_hs)
+        cb = chart_rect[1] + chart_rect[3] if chart_rect else 0
+        assert max(sum(hs[:n_main]), cb) + max(col_hs) <= ph

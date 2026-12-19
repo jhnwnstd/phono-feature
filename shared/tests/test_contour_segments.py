@@ -264,3 +264,96 @@ def test_single_phase_inventory_matching_unchanged() -> None:
     for mode in (MatchMode.STRICT, MatchMode.WILDCARD):
         assert set(eng.find_segments({"Low": "+"}, mode=mode)) == {"a"}
         assert set(eng.find_segments({"Low": "-"}, mode=mode)) == {"i"}
+
+
+def test_wildcard_candidates_and_completion_with_contour_segments() -> None:
+    """In wildcard mode a contour segment reaches both polarities of
+    its contouring feature, so it belongs to neither ``_plus_excl`` nor
+    ``_minus_excl`` and matches either polarity query. Candidate
+    generation and completion must read those same exclusive sets so:
+    1. A pair mixing an exclusively ``+`` segment and a contour segment
+       still keeps ``(f, '+')`` as a wildcard candidate (and round-trips).
+    2. Completing a non-NC containing a contour segment returns a valid
+       wildcard NC (never a set that fails ``is_natural_class``)."""
+    inv = Inventory.from_grid(
+        name="wildcard-contour",
+        features=["High", "Low", "Voice"],
+        segments={
+            "i": {"High": "+", "Low": "-", "Voice": "+"},
+            "a": {"High": "-", "Low": "+", "Voice": "+"},
+            "ai": {"High": "-", "Low": "+", "Voice": "+"},
+            "p": {"High": "0", "Low": "0", "Voice": "-"},
+            "b": {"High": "0", "Low": "0", "Voice": "+"},
+        },
+        metadata={
+            "segment_sequences": {
+                "ai": {"High": ["-", "+"], "Low": ["+", "-"]}
+            }
+        },
+    )
+    eng = FeatureEngine(inv)
+    # {i, ai}: i is excl +High/-Low, ai is contour on both High and Low.
+    # Neither is excl -High or excl +Low, so (+High, -Low) must remain
+    # wildcard candidates.
+    cands = eng._wildcard_candidate_constraints(frozenset({"i", "ai"}))
+    assert ("High", "+") in cands
+    assert ("Low", "-") in cands
+    # {i, ai, b} (b is 0 on High/Low and +Voice) is characterised by
+    # {High: "+", Low: "-", Voice: "+"} under wildcard mode.
+    is_nc, bundles = eng.is_natural_class(
+        ["i", "ai", "b"], mode=MatchMode.WILDCARD
+    )
+    assert is_nc is True
+    for bundle in bundles:
+        assert eng.find_segments(dict(bundle), mode=MatchMode.WILDCARD) == [
+            "ai",
+            "b",
+            "i",
+        ]
+    # Completing {i, ai} (not a wildcard NC because b is 0 on High/Low
+    # and +Voice) must return a valid wildcard NC containing {i, ai}.
+    comp = eng.complete_to_minimal_natural_class(
+        ["i", "ai"], mode=MatchMode.WILDCARD
+    )
+    assert comp.status == "one_minimal_completion"
+    assert comp.additions and comp.additions[0]
+    completed = sorted({"i", "ai"} | set(comp.additions[0]))
+    assert eng.is_natural_class(completed, mode=MatchMode.WILDCARD)[0] is True
+    assert "b" in comp.additions[0]
+    assert "a" not in comp.additions[0]
+
+
+def test_wildcard_completion_of_contour_singleton_is_valid_nc() -> None:
+    """Completing a contour singleton whose forced closure pulls in a
+    segment that is contour on another feature must still return a
+    valid wildcard natural class."""
+    inv = Inventory.from_grid(
+        name="wildcard-singleton",
+        features=["Consonantal", "Continuant", "Voice"],
+        segments={
+            "dx": {"Consonantal": "+", "Continuant": "-", "Voice": "+"},
+            "d": {"Consonantal": "+", "Continuant": "0", "Voice": "0"},
+            "c": {"Consonantal": "+", "Continuant": "0", "Voice": "0"},
+            "v": {"Consonantal": "-", "Continuant": "0", "Voice": "0"},
+        },
+        metadata={
+            "segment_sequences": {
+                "dx": {"Continuant": ["-", "+"], "Voice": ["+", "-"]},
+                "c": {"Consonantal": ["+", "-"]},
+            }
+        },
+    )
+    eng = FeatureEngine(inv)
+    is_nc, _ = eng.is_natural_class(["dx"], mode=MatchMode.WILDCARD)
+    assert is_nc is False
+    comp = eng.complete_to_minimal_natural_class(
+        ["dx"], mode=MatchMode.WILDCARD
+    )
+    assert comp.status == "one_minimal_completion"
+    assert comp.additions and comp.additions[0]
+    completed = sorted({"dx"} | set(comp.additions[0]))
+    assert completed == ["c", "d", "dx"]
+    ok, bundles = eng.is_natural_class(completed, mode=MatchMode.WILDCARD)
+    assert ok is True
+    for b in bundles:
+        assert eng.find_segments(dict(b), mode=MatchMode.WILDCARD) == completed

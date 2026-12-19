@@ -2,8 +2,8 @@
   "schema": "contour-multiset-membership/2",
   "note": "Multiset consonant membership over PHOIBLE: each glyph that renders in more than one manner class, and the classes it lands in. group_segments is the source of truth (coarse assignment off reached_classes, then each multi segment is pinned to its existential reach so membership is stable). Regenerate with shared/tests/fixtures/gen_contour_tag_reach.py.",
   "totals": {
-    "multi_occurrences": 2280,
-    "unique_glyphs": 332,
+    "multi_occurrences": 2281,
+    "unique_glyphs": 333,
     "inventories_with_multi": 422
   },
   "segments": {
@@ -314,6 +314,10 @@
       "Nasals"
     ],
     "n-̥t-ʃ": [
+      "Affricates",
+      "Nasals"
+    ],
+    "n-̩d-ʒ": [
       "Affricates",
       "Nasals"
     ],

@@ -20,8 +20,10 @@ import {
 import {
     applyInventoryInfo,
     ensurePhoibleLoaded,
+    isCurrentInventoryLoadToken,
     loadInventoryText,
     markInventoryUnlisted,
+    nextInventoryLoadToken,
 } from "./inventory.js";
 import { closeDialog, openDialog } from "./measure.js";
 import { assetUrl } from "./state.js";
@@ -43,9 +45,29 @@ export function wireUploadDownload() {
             ev.target.value = "";
             return;
         }
-        const text = await file.text();
-        await loadInventoryText(text, file.name);
-        markInventoryUnlisted();
+        const token = nextInventoryLoadToken();
+        let text;
+        try {
+            text = await file.text();
+        } catch (e) {
+            if (isCurrentInventoryLoadToken(token)) {
+                setStatus(
+                    `Could not read ${file.name}: `
+                    + bridgeErrorMessage(e, "read failed"),
+                    STATUS_KIND.error,
+                );
+            }
+            ev.target.value = "";
+            return;
+        }
+        if (!isCurrentInventoryLoadToken(token)) {
+            ev.target.value = "";
+            return;
+        }
+        const ok = await loadInventoryText(text, file.name, token);
+        if (ok && isCurrentInventoryLoadToken(token)) {
+            markInventoryUnlisted();
+        }
         ev.target.value = "";
     });
     // Save-as lives on the editor toolbar only; the main toolbar
@@ -290,6 +312,7 @@ export function wireSetupDialog() {
             const sourceSuffix = chosenProvider
                 ? ` via ${chosenProvider}`
                 : "";
+            nextInventoryLoadToken();
             applyInventoryInfo(info);
             // The new inventory is not a listed dropdown option; deselect
             // the picker so it never names it. This defends the restore +
@@ -302,10 +325,12 @@ export function wireSetupDialog() {
                 }
                 editorState.engineReplaced = true;
             }
+            const segNoun = info.segments.length === 1 ? "segment" : "segments";
+            const featNoun = info.features.length === 1 ? "feature" : "features";
             setStatus(
                 `Created ${info.name} `
-                + `(${info.segments.length} segments, `
-                + `${info.features.length} features)${sourceSuffix}.`,
+                + `(${info.segments.length} ${segNoun}, `
+                + `${info.features.length} ${featNoun})${sourceSuffix}.`,
             );
             errorBox.textContent = "";
             close();
@@ -352,7 +377,8 @@ function _buildSourceCard(inv, defaultId, onPick) {
     name.textContent = inv.source_short;
     const segs = document.createElement("span");
     segs.className = "phoible-source-segs";
-    segs.textContent = `${inv.segment_count} segments`;
+    segs.textContent = `${inv.segment_count} `
+        + `${inv.segment_count === 1 ? "segment" : "segments"}`;
     header.appendChild(name);
     header.appendChild(segs);
     body.appendChild(header);
@@ -557,6 +583,21 @@ export function wirePhoiblePicker() {
         loadBtn.disabled = false;
     };
 
+    const showPhoibleSpinner = () => {
+        const spinner = document.createElement("span");
+        spinner.className = "phoible-spinner";
+        spinner.setAttribute("aria-hidden", "true");
+        nodes.phoibleLoading.replaceChildren(spinner);
+        nodes.phoibleLoading.setAttribute("aria-busy", "true");
+    };
+
+    const showPhoibleLoadError = (err) => {
+        nodes.phoibleLoading.textContent =
+            "Could not load PHOIBLE data: "
+            + bridgeErrorMessage(err, String(err));
+        nodes.phoibleLoading.setAttribute("aria-busy", "false");
+    };
+
     const close = () => closeDialog(dialog);
 
     const open = async () => {
@@ -564,6 +605,8 @@ export function wirePhoiblePicker() {
         // ready; otherwise show the spinner while the background
         // preload finishes (or start one if none is running yet).
         const ready = callBridge("phoible_is_ready");
+        if (!ready) showPhoibleSpinner();
+        else nodes.phoibleLoading.setAttribute("aria-busy", "false");
         nodes.phoibleLoading.hidden = ready;
         nodes.phoibleActive.hidden = !ready;
         openDialog(dialog);
@@ -573,11 +616,10 @@ export function wirePhoiblePicker() {
             try {
                 await ensurePhoibleLoaded();
             } catch (e) {
-                nodes.phoibleLoading.textContent =
-                    "Could not load PHOIBLE data: "
-                    + bridgeErrorMessage(e, String(e));
+                showPhoibleLoadError(e);
                 return;
             }
+            nodes.phoibleLoading.setAttribute("aria-busy", "false");
             nodes.phoibleLoading.hidden = true;
             nodes.phoibleActive.hidden = false;
         }
@@ -751,6 +793,7 @@ export function wirePhoiblePicker() {
             const info = callBridge(
                 "load_phoible_inventory", selectedInventoryId,
             );
+            nextInventoryLoadToken();
             applyInventoryInfo(info);
             // Cache the loaded inventory in the toolbar dropdown's
             // PHOIBLE group so it can be reloaded later without
@@ -759,11 +802,13 @@ export function wirePhoiblePicker() {
             // Terse shared-side composition (language + source +
             // counts); the fallback covers an older bridge without
             // the field.
+            const segNoun = info.segments.length === 1 ? "segment" : "segments";
+            const featNoun = info.features.length === 1 ? "feature" : "features";
             setStatus(
                 info.status
                 || `Loaded ${info.name} `
-                + `(${info.segments.length} segments, `
-                + `${info.features.length} features).`,
+                + `(${info.segments.length} ${segNoun}, `
+                + `${info.features.length} ${featNoun}).`,
             );
             errorBox.textContent = "";
             close();

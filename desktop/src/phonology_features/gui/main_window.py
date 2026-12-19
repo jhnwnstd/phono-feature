@@ -728,7 +728,8 @@ class MainWindow(QMainWindow):
         # header reads identically to the consonant class headers, the
         # vowel chart title, and the diphthong header (one quiet label
         # voice, no all-caps shouting, no per-widget font drift).
-        _vocoid_label = QLabel("Vocoids")
+        _vocoid_label = QLabel("Vocoids", self._vocoid_strip)
+        self._vocoid_label = _vocoid_label
         _vocoid_font = QFont("Noto Sans")
         _vocoid_font.setPixelSize(chart_style.SEG_GROUP_HEADER_FONT_PX)
         _vocoid_font.setWeight(
@@ -885,6 +886,8 @@ class MainWindow(QMainWindow):
         if not self._did_first_show:
             self._did_first_show = True
             QTimer.singleShot(0, self._geom.ensure_visible_on_screen)
+            if not self._geom.has_saved_splitter:
+                QTimer.singleShot(0, self._geom.fit_to_content)
 
     def moveEvent(self, event: QMoveEvent | None) -> None:
         """Forward to the geometry controller so it can update its
@@ -1003,13 +1006,19 @@ class MainWindow(QMainWindow):
         # Persist splitter state so reopening + inventory swaps don't
         # snap the panel boundary back to the content-derived ratio.
         # Stored as the Qt-native QByteArray from ``saveState`` so the
-        # round-trip matches Qt's internal format exactly.
-        write_setting(
-            self._settings, SettingsKey.HSPLIT_STATE, self._hsplit.saveState()
-        )
-        write_setting(
-            self._settings, SettingsKey.VSPLIT_STATE, self._vsplit.saveState()
-        )
+        # round-trip matches Qt's internal format exactly. Skip if the
+        # window was never shown so pre-show seed sizes aren't saved.
+        if self._did_first_show:
+            write_setting(
+                self._settings,
+                SettingsKey.HSPLIT_STATE,
+                self._hsplit.saveState(),
+            )
+            write_setting(
+                self._settings,
+                SettingsKey.VSPLIT_STATE,
+                self._vsplit.saveState(),
+            )
         write_setting(
             self._settings, SettingsKey.MODE, self._mode_ctrl.mode.value
         )
@@ -1165,6 +1174,7 @@ class MainWindow(QMainWindow):
         first paint is already at the right size; runtime swaps defer
         one event-loop tick so pending paints drain before we resize.
         """
+        self._debounce.stop()
         self._mode_ctrl.reset_saved_state()
         self._clear_undo_reset()
         # Status-bar "Source" affordance: the session classified it from
@@ -1179,6 +1189,7 @@ class MainWindow(QMainWindow):
             self._apply_feature_density()
             self._mode_ctrl.apply_to_new_widgets()
             self.analysis.clear()
+            self._mode_ctrl.refresh_analysis()
         if self.isVisible():
             QTimer.singleShot(0, self._geom.fit_to_content)
         else:
@@ -1359,7 +1370,35 @@ class MainWindow(QMainWindow):
         else:
             self._hidden_segment_classes.add(label)
             self._deselect_hidden_class(label)
+            self._prune_undo_hidden_segments()
         self._apply_class_visibility()
+
+    def _visible_segments(self) -> set[str]:
+        """Return every segment glyph with at least one visible placement."""
+        if self.engine is None:
+            return set()
+        visible: set[str] = set()
+        for name, segs in self.engine.grouped_segments.items():
+            if name not in self._hidden_segment_classes:
+                visible.update(segs)
+        return visible
+
+    def _prune_undo_hidden_segments(self) -> None:
+        """Drop newly hidden segments from the Undo snapshot so Undo
+        cannot restore hidden segments or show a dead Undo button.
+        """
+        if self._clear_undo is None:
+            return
+        saved_mode, saved_segs, saved_feats = self._clear_undo
+        if saved_mode != Mode.SEG_TO_FEAT:
+            return
+        visible = self._visible_segments()
+        pruned = [seg for seg in saved_segs if seg in visible]
+        if not pruned:
+            self._clear_undo_reset()
+            return
+        if len(pruned) != len(saved_segs):
+            self._clear_undo = (saved_mode, pruned, saved_feats)
 
     def _deselect_hidden_class(self, label: str) -> None:
         """Drop from the selection the segments a newly-hidden class
@@ -1375,10 +1414,7 @@ class MainWindow(QMainWindow):
         if self.engine is None:
             return
         groups = self.engine.grouped_segments
-        still_visible: set[str] = set()
-        for name, segs in groups.items():
-            if name not in self._hidden_segment_classes:
-                still_visible.update(segs)
+        still_visible = self._visible_segments()
         for seg in groups.get(label, []):
             if seg in still_visible:
                 continue
@@ -1676,6 +1712,9 @@ class MainWindow(QMainWindow):
         compact = len(self._feat_rows) >= layout.FEAT_COMPACT_THRESHOLD
         for row in self._feat_row_pool.values():
             row.set_compact(compact)
+        for feat, row in self._feat_rows.items():
+            if feat not in self._feat_row_pool:
+                row.set_compact(compact)
 
     def _take_cards_out_of_columns(self) -> None:
         """Empty both column layouts. Card widgets stay alive (held by
@@ -1936,9 +1975,12 @@ class MainWindow(QMainWindow):
         # the same restore loop a SEG↔FEAT switch uses, mirroring the
         # web, which keeps the query across a strict↔wildcard toggle.
         saved_query = dict(self._selected_features)
-        self._populate_features()
-        self._mode_ctrl.restore_feature_selection(saved_query)
-        self._run_pending_update()
+        with self._batched_updates():
+            self._populate_features()
+            self._apply_feature_density()
+            self._mode_ctrl.apply_row_interactivity()
+            self._mode_ctrl.restore_feature_selection(saved_query)
+            self._run_pending_update()
 
     def _analysis_spec_rows_per_col(self) -> int:
         """How many minimal-spec rows the Class tab shows before it must
@@ -1999,7 +2041,9 @@ class MainWindow(QMainWindow):
             seg_state = seg_states.get(seg, seg_default)
             for btn in btns:
                 btn.set_state(seg_state)
-        self.analysis.set_suggested_segments(summary["suggested"])
+        visible = self._visible_segments()
+        visible_suggested = [s for s in summary["suggested"] if s in visible]
+        self.analysis.set_suggested_segments(visible_suggested)
         self._apply_analysis_tabs(summary["analysis_tabs"])
 
     def _update_feat_to_seg(self) -> None:
@@ -2028,13 +2072,15 @@ class MainWindow(QMainWindow):
         self.status.showMessage(message, 2500)
 
     def _on_complete_class_requested(self) -> None:
-        """Append any suggested segments to form a natural class."""
+        """Append any visible suggested segments to form a natural class."""
         if not self.engine or self._mode_ctrl.mode != Mode.SEG_TO_FEAT:
             return
-        suggested = list(self.analysis._suggested_segments)
+        visible = self._visible_segments()
+        suggested = [
+            s for s in self.analysis._suggested_segments if s in visible
+        ]
         if not suggested:
             return
-        self._clear_undo_reset()
         added = False
         for seg in suggested:
             if seg not in self._selected_segments:
@@ -2044,6 +2090,7 @@ class MainWindow(QMainWindow):
                 btn.setChecked(True)
                 btn.set_state(SegmentState.SELECTED)
         if added:
+            self._clear_undo_reset()
             self._debounce.stop()
             with self._batched_updates():
                 self._update_seg_to_feat()
@@ -2061,6 +2108,9 @@ class MainWindow(QMainWindow):
         self._clear_undo_reset()
         self._debounce.stop()
         saved_mode, saved_segs, saved_feats = snapshot
+        if saved_mode == Mode.SEG_TO_FEAT:
+            visible = self._visible_segments()
+            saved_segs = [seg for seg in saved_segs if seg in visible]
         self._mode_ctrl.mode = saved_mode
         self._mode_ctrl.saved_seg_state = list(saved_segs)
         self._mode_ctrl.saved_feat_state = dict(saved_feats)
@@ -2117,27 +2167,23 @@ class MainWindow(QMainWindow):
         produces the default placeholder text.
         """
         if not silent:
+            saved_segs = list(self._selected_segments)
+            saved_feats = dict(self._selected_features)
+            active_mode = self._mode_ctrl.mode
             has_state = bool(
-                self._selected_segments
-                or self._selected_features
-                or self._mode_ctrl.saved_seg_state
-                or self._mode_ctrl.saved_feat_state
+                saved_segs if active_mode == Mode.SEG_TO_FEAT else saved_feats
             )
             if has_state:
                 self._clear_undo = (
-                    self._mode_ctrl.mode,
-                    list(self._selected_segments),
-                    dict(self._selected_features),
+                    active_mode,
+                    saved_segs,
+                    saved_feats,
                 )
                 target_pane = pane or (
-                    "seg"
-                    if self._mode_ctrl.mode == Mode.SEG_TO_FEAT
-                    else "feat"
+                    "seg" if active_mode == Mode.SEG_TO_FEAT else "feat"
                 )
                 self.undo_seg_btn.setVisible(target_pane == "seg")
                 self.undo_feat_btn.setVisible(target_pane == "feat")
-            else:
-                self._clear_undo_reset()
         self._session.reset_selection()
         for btns in self._seg_buttons.values():
             for btn in btns:

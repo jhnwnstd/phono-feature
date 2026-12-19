@@ -640,3 +640,147 @@ def test_no_vowel_cell_overlap(
             assert not (
                 ix > 0.5 and iy > 0.5
             ), f"{name}: {ea} and {eb} overlap by {ix:.1f}x{iy:.1f}px"
+
+
+def test_three_rounding_states_at_same_anchor_do_not_overlap() -> None:
+    """User-made inventories with ``[-round]``, ``[0round]``, and
+    ``[+round]`` at the same (row, backness) place three cells on one
+    anchor (pair_side -1, 0, +1). Previously
+    ``resolve_pair_shift_conflicts`` skipped the neutral cell, causing
+    all three boxes to overlap."""
+    from phonology_shared.chart.vowel_space_geometry.cell_boxes import (
+        _cell_box_px,
+    )
+
+    seg_feats: dict[str, dict[str, str]] = {}
+    for fr, bk, btag in (("+", "-", "F"), ("-", "-", "C"), ("-", "+", "B")):
+        for rnd, rtag in (("-", "u"), ("0", "n"), ("+", "r")):
+            seg_feats[f"{btag}_{rtag}"] = {
+                "high": "+",
+                "low": "-",
+                "front": fr,
+                "back": bk,
+                "round": rnd,
+            }
+    seg_feats["a"] = {
+        "high": "-",
+        "low": "+",
+        "front": "-",
+        "back": "-",
+        "round": "-",
+    }
+    vowels = list(seg_feats)
+    geom = build_vowel_chart_geometry(
+        vowels, detect_vowel_profile(vowels, seg_feats), seg_feats
+    )
+    dw, dh = geom.natural_data_width_px, geom.natural_data_height_px
+    boxes = [(_cell_box_px(c, dw, dh), c.entries) for c in geom.cells]
+    for i in range(len(boxes)):
+        (la, ta, ra, ba), ea = boxes[i]
+        for j in range(i + 1, len(boxes)):
+            (lb, tb, rb, bb), eb = boxes[j]
+            ix = min(ra, rb) - max(la, lb)
+            iy = min(ba, bb) - max(ta, tb)
+            assert not (
+                ix > 0.5 and iy > 0.5
+            ), f"{ea} and {eb} overlap by {ix:.1f}x{iy:.1f}px"
+
+
+def test_three_rounding_states_with_wide_capsules_do_not_overlap() -> None:
+    """Asymmetric wide capsules (``long_pair`` + single +
+    ``phonation_pair``) sharing one anchor must all clear the centre
+    neutral cell without overlapping."""
+    from phonology_shared.chart.vowel_space_geometry.cell_boxes import (
+        _cell_box_px,
+    )
+
+    seg_feats: dict[str, dict[str, str]] = {
+        # Unrounded: LONG_PAIR (2 wide)
+        "i": {
+            "high": "+",
+            "low": "-",
+            "front": "+",
+            "back": "-",
+            "round": "-",
+            "long": "-",
+            "breathy": "-",
+            "creaky": "-",
+        },
+        "iː": {
+            "high": "+",
+            "low": "-",
+            "front": "+",
+            "back": "-",
+            "round": "-",
+            "long": "+",
+            "breathy": "-",
+            "creaky": "-",
+        },
+        # Neutral: single cell (center)
+        "i0": {
+            "high": "+",
+            "low": "-",
+            "front": "+",
+            "back": "-",
+            "round": "0",
+            "long": "-",
+            "breathy": "-",
+            "creaky": "-",
+        },
+        # Rounded: PHONATION_PAIR (3 wide)
+        "y": {
+            "high": "+",
+            "low": "-",
+            "front": "+",
+            "back": "-",
+            "round": "+",
+            "long": "-",
+            "breathy": "-",
+            "creaky": "-",
+        },
+        "y̤": {
+            "high": "+",
+            "low": "-",
+            "front": "+",
+            "back": "-",
+            "round": "+",
+            "long": "-",
+            "breathy": "+",
+            "creaky": "-",
+        },
+        "y̰": {
+            "high": "+",
+            "low": "-",
+            "front": "+",
+            "back": "-",
+            "round": "+",
+            "long": "-",
+            "breathy": "-",
+            "creaky": "+",
+        },
+        "a": {
+            "high": "-",
+            "low": "+",
+            "front": "-",
+            "back": "-",
+            "round": "-",
+            "long": "-",
+            "breathy": "-",
+            "creaky": "-",
+        },
+    }
+    vowels = list(seg_feats)
+    geom = build_vowel_chart_geometry(
+        vowels, detect_vowel_profile(vowels, seg_feats), seg_feats
+    )
+    dw, dh = geom.natural_data_width_px, geom.natural_data_height_px
+    boxes = [(_cell_box_px(c, dw, dh), c.entries) for c in geom.cells]
+    for i in range(len(boxes)):
+        (la, ta, ra, ba), ea = boxes[i]
+        for j in range(i + 1, len(boxes)):
+            (lb, tb, rb, bb), eb = boxes[j]
+            ix = min(ra, rb) - max(la, lb)
+            iy = min(ba, bb) - max(ta, tb)
+            assert not (
+                ix > 0.5 and iy > 0.5
+            ), f"{ea} and {eb} overlap by {ix:.1f}x{iy:.1f}px"

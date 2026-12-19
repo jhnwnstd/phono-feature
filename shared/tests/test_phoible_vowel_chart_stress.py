@@ -251,11 +251,12 @@ def test_e4_diphthong_secondary_is_present_or_intentionally_suppressed(
             if placements[seg].secondary is not None:
                 continue
             # Null secondary: was it the intentional degenerate-
-            # collapse suppression? Recompute both placements
-            # without the suppression to compare cells.
-            primary_again = placements[seg]
+            # collapse suppression? Compare the RAW primary and
+            # secondary placements so a snap-induced collapse is
+            # not mistaken for an intentional suppression.
+            primary_raw = vowel_grid_pos(seg_feats[seg], profile)
             secondary_raw = vowel_grid_pos(vs[seg], profile)
-            if (primary_again.row, primary_again.col) == (
+            if (primary_raw.row, primary_raw.col) == (
                 secondary_raw.row,
                 secondary_raw.col,
             ):

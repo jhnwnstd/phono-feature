@@ -281,3 +281,81 @@ def test_diphthong_only_inventory_keeps_its_chips() -> None:
     assert geom.cells == ()
     assert geom.rows == ()
     assert set(geom.diphthongs) == {"ai", "au"}
+
+
+def test_diphthong_whose_primary_snaps_onto_sole_secondary_stays_chip() -> (
+    None
+):
+    """When a diphthong's raw primary (e.g. /o/ at Close-mid back) and
+    secondary (/u/ at Close back) differ, but /u/ is the only back
+    monophthong, snapping must not collapse the primary onto /u/ and
+    demote the diphthong into /u/'s cell."""
+    seg_feats = {
+        "u": {
+            "high": "+",
+            "low": "-",
+            "front": "-",
+            "back": "+",
+            "round": "+",
+            "tense": "+",
+        },
+        "a": {
+            "high": "-",
+            "low": "+",
+            "front": "-",
+            "back": "-",
+            "round": "-",
+        },
+        "ou": {
+            "high": "-",
+            "low": "-",
+            "front": "-",
+            "back": "+",
+            "round": "+",
+            "tense": "+",
+        },
+    }
+    secondary = {
+        "ou": {
+            "high": "+",
+            "low": "-",
+            "front": "-",
+            "back": "+",
+            "round": "+",
+            "tense": "+",
+        },
+    }
+    geom = _build_geometry(seg_feats, segment_secondary=secondary)
+    cells_segs = {seg for cell in geom.cells for seg in cell.entries}
+    assert "ou" not in cells_segs
+    assert "u" in cells_segs
+    assert "ou" in geom.diphthongs
+
+
+@pytest.mark.skipif(
+    not _PHOIBLE_AVAILABLE,
+    reason="PHOIBLE provider not importable",
+)
+@pytest.mark.parametrize("inv_id", ["2166", "973"])
+def test_cantonese_and_mianmin_ou_is_diphthong_not_stacked_with_u(
+    inv_id: str,
+) -> None:
+    """Hong Kong Cantonese (2166) and Mianmin (973) lack a back
+    monophthong /o/, so ``ou``'s primary previously snapped onto ``u``
+    and got demoted into ``u``'s cell."""
+    p = PhoibleProvider()
+    if not getattr(p, "has_data", False):
+        pytest.skip("PHOIBLE data snapshot absent")
+    inv = materialize_phoible_inventory(p, inv_id)
+    engine = FeatureEngine(inv)
+    vowels = list(engine.grouped_segments.get("Vowels", []))
+    seg_feats = {s: dict(engine.normalized_segment_feats[s]) for s in vowels}
+    profile = detect_vowel_profile(vowels, seg_feats)
+    segment_secondary = inv.metadata.get("segment_secondary")
+    vsec = segment_secondary if isinstance(segment_secondary, dict) else None
+    geom = build_vowel_chart_geometry(
+        vowels, profile, seg_feats, segment_secondary=vsec
+    )
+    cells_segs = {seg for cell in geom.cells for seg in cell.entries}
+    assert "ou" in geom.diphthongs
+    assert "ou" not in cells_segs

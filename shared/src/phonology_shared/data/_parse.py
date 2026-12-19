@@ -54,6 +54,7 @@ from phonology_shared.data.inventory import (
     _ipa_normalize_segment,
     _IssueCodes,
     _ValidationContext,
+    canonicalize_segment_label,
     normalize_feature_key,
 )
 from phonology_shared.data.limits import (
@@ -674,15 +675,23 @@ def _fold_onto_declared(
     declared_by_canonical: Mapping[str, str],
     transform: Callable[[Any], Any],
 ) -> dict[str, dict[str, Any]]:
-    """Fold each per-segment bundle's feature keys onto the declared
-    canonical names, dropping keys that match none and empty bundles.
-    ``transform`` maps each raw value to its stored form. ONE rule for
-    both the secondary-bundle and value-sequence folds so the two
-    contour-metadata channels cannot drift apart."""
+    """Fold each per-segment bundle's segment label onto the canonical
+    segment key and its feature keys onto the declared canonical names,
+    dropping keys that match none and empty bundles. ``transform`` maps
+    each raw value to its stored form. ONE rule for both the
+    secondary-bundle and value-sequence folds so the two
+    contour-metadata channels cannot drift apart.
+
+    Canonical segment-key collisions are rejected earlier in
+    :py:func:`_walk_channel`, so this write never silently overwrites
+    an entry."""
     folded: dict[str, dict[str, Any]] = {}
     for seg, bundle in raw.items():
         if not isinstance(bundle, Mapping):
             continue
+        canonical_seg = (
+            canonicalize_segment_label(seg) if isinstance(seg, str) else seg
+        )
         declared_bundle: dict[str, Any] = {
             declared: transform(value)
             for raw_key, value in bundle.items()
@@ -694,7 +703,7 @@ def _fold_onto_declared(
             is not None
         }
         if declared_bundle:
-            folded[seg] = declared_bundle
+            folded[canonical_seg] = declared_bundle
     return folded
 
 
@@ -761,11 +770,12 @@ def _walk_channel(
     name: str,
     not_object_code: str,
     bundle_not_object_code: str,
+    key_collision_code: str,
     ctx: _ValidationContext,
 ) -> Iterator[tuple[Any, tuple[str | int, ...], Mapping[str, Any]]]:
     """Yield ``(segment, path, bundle)`` for each well-shaped per-segment
-    bundle in a contour-metadata channel, reporting the two SHAPE
-    failures itself.
+    bundle in a contour-metadata channel, reporting SHAPE failures and
+    canonical segment-key collisions itself.
 
     Both channels are ``{segment: {feature: ...}}`` and differ only in
     what sits at the leaf, so the walk is shared for the same reason
@@ -785,8 +795,22 @@ def _walk_channel(
             f"per-feature bundle",
         )
         return
+    seen_canonical: dict[str, str] = {}
     for seg, bundle in channel.items():
         seg_path: tuple[str | int, ...] = (*root, str(seg))
+        if isinstance(seg, str):
+            canonical_seg = canonicalize_segment_label(seg)
+            prior = seen_canonical.get(canonical_seg)
+            if prior is not None:
+                ctx.error(
+                    key_collision_code,
+                    seg_path,
+                    f"{name} keys {prior!r} and {seg!r} are the same "
+                    f"after canonicalization ({canonical_seg!r}); "
+                    f"rename or remove one",
+                )
+                continue
+            seen_canonical[canonical_seg] = seg
         if not isinstance(bundle, Mapping):
             ctx.error(
                 bundle_not_object_code,
@@ -809,6 +833,7 @@ def _validate_sequence_channel(
         "segment_sequences",
         _IssueCodes.SEQUENCES_NOT_OBJECT,
         _IssueCodes.SEQUENCES_BUNDLE_NOT_OBJECT,
+        _IssueCodes.SEQUENCES_KEY_COLLISION,
         ctx,
     ):
         for feat, seq in bundle.items():
@@ -834,7 +859,14 @@ def _validate_sequence_channel(
                     f"(omit the feature to say nothing about it)",
                 )
                 continue
-            bad = [v for v in seq if v not in VALID_VALUES]
+            # Check ``isinstance(v, str)`` before membership testing so
+            # unhashable elements (nested lists/dicts) become a clean
+            # ValidationError instead of a TypeError.
+            bad = [
+                v
+                for v in seq
+                if not isinstance(v, str) or v not in VALID_VALUES
+            ]
             if bad:
                 ctx.error(
                     _IssueCodes.SEQUENCE_VALUE_INVALID,
@@ -856,9 +888,17 @@ def _validate_secondary_channel(
         "segment_secondary",
         _IssueCodes.SECONDARY_NOT_OBJECT,
         _IssueCodes.SECONDARY_BUNDLE_NOT_OBJECT,
+        _IssueCodes.SECONDARY_KEY_COLLISION,
         ctx,
     ):
-        bad = {f: v for f, v in bundle.items() if v not in VALID_VALUES}
+        # Check ``isinstance(v, str)`` before membership testing so
+        # unhashable values (lists/dicts) become a clean ValidationError
+        # instead of a TypeError.
+        bad = {
+            f: v
+            for f, v in bundle.items()
+            if not isinstance(v, str) or v not in VALID_VALUES
+        }
         if bad:
             ctx.error(
                 _IssueCodes.SECONDARY_VALUE_INVALID,

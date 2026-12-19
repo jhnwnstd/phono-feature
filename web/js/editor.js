@@ -354,9 +354,11 @@ export function refreshEditorFromCurrent() {
     renderEditorGrid();
     repaintFocused();
     refreshEditorCapCounter();
+    const segNoun = editorState.segments.length === 1 ? "segment" : "segments";
+    const featNoun = editorState.features.length === 1 ? "feature" : "features";
     setEditorStatus(
-        `${editorState.segments.length} segments × `
-        + `${editorState.features.length} features`,
+        `${editorState.segments.length} ${segNoun} × `
+        + `${editorState.features.length} ${featNoun}`,
     );
 }
 

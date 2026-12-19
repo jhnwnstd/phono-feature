@@ -94,9 +94,28 @@ function _isValidBootstrap(info) {
     return true;
 }
 
-export async function loadBundledInventory(item) {
+// Monotonic generation counter for inventory loads so async fetches
+// that finish out of order cannot overwrite a newer selection.
+let _inventoryLoadGen = 0;
+
+/** Advance the inventory-load generation counter and return the new
+ *  token so async callers can discard stale results or errors. */
+export function nextInventoryLoadToken() {
+    return ++_inventoryLoadGen;
+}
+
+/** True iff ``token`` is still the most recently started load. */
+export function isCurrentInventoryLoadToken(token) {
+    return token === _inventoryLoadGen;
+}
+
+export async function loadBundledInventory(
+    item,
+    token = nextInventoryLoadToken(),
+) {
     const text = await fetchInventoryText(item.file);
-    await loadInventoryText(text, item.label);
+    if (!isCurrentInventoryLoadToken(token)) return false;
+    return loadInventoryText(text, item.label, token);
 }
 
 /**
@@ -261,13 +280,20 @@ export function setInventoryStatus(info) {
     );
 }
 
-export async function loadInventoryText(text, sourceLabel) {
+export async function loadInventoryText(
+    text,
+    sourceLabel,
+    token = nextInventoryLoadToken(),
+) {
+    if (!isCurrentInventoryLoadToken(token)) return false;
     try {
         const info = callBridge("load_inventory_json", text, sourceLabel);
         applyInventoryInfo(info);
         setInventoryStatus(info);
         prewarmCommonAnalyses();
+        return true;
     } catch (e) {
+        if (!isCurrentInventoryLoadToken(token)) return false;
         const issues = [bridgeErrorMessage(e, "unknown error")];
         // Delegate to the shared renderer so the Class tab here
         // and the desktop analysis pane produce byte-identical
@@ -299,6 +325,7 @@ export async function loadInventoryText(text, sourceLabel) {
             ),
             STATUS_KIND.error,
         );
+        return false;
     }
 }
 

@@ -971,6 +971,7 @@ def plan_segment_layout(
         pane_h=pane_h,
         chart_rect=chart_rect_t,
         min_col_w=min_col_w,
+        spillover_gutter=16,
     )
     return {
         "main_groups": list(plan.main_groups),

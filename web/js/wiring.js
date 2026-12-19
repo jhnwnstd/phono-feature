@@ -35,7 +35,12 @@ import {
     nodes,
     setStatus,
 } from "./infra.js";
-import { applyInventoryInfo, loadBundledInventory } from "./inventory.js";
+import {
+    applyInventoryInfo,
+    isCurrentInventoryLoadToken,
+    loadBundledInventory,
+    nextInventoryLoadToken,
+} from "./inventory.js";
 import { closeDialog, showHelp } from "./measure.js";
 import {
     onClassPopoverChange,
@@ -93,6 +98,7 @@ export function addPhoibleDropdownEntry(inventoryId, name) {
 export function wireInventoryPicker() {
     nodes.inventoryPicker.addEventListener("change", async () => {
         const value = nodes.inventoryPicker.value;
+        const token = nextInventoryLoadToken();
         if (value.startsWith(PHOIBLE_OPTION_PREFIX)) {
             // Session PHOIBLE entry: reload through the bridge.
             // The data payload is already in memory, so this is a
@@ -120,8 +126,9 @@ export function wireInventoryPicker() {
             // leaving the dropdown showing an inventory the engine
             // never loaded.
             try {
-                await loadBundledInventory(item);
+                await loadBundledInventory(item, token);
             } catch (e) {
+                if (!isCurrentInventoryLoadToken(token)) return;
                 setStatus(
                     `Could not load ${item.label}: `
                     + bridgeErrorMessage(e, "load failed"),
@@ -144,9 +151,11 @@ export function populateInventoryPicker() {
         const segs = item.segment_count;
         const feats = item.feature_count;
         if (typeof segs === "number" && typeof feats === "number") {
+            const segNoun = segs === 1 ? "segment" : "segments";
+            const featNoun = feats === 1 ? "feature" : "features";
             opt.setAttribute(
                 "aria-label",
-                `${item.label}, ${segs} segments, ${feats} features`,
+                `${item.label}, ${segs} ${segNoun}, ${feats} ${featNoun}`,
             );
         }
         picker.appendChild(opt);

@@ -4,7 +4,12 @@
  * Pyodide boot: script load, bundle mount and validation, the
  * bridge-gated control gate, and the first-paint handoff.
  */
-import { hasActiveSelection, scheduleAnalysis } from "./analysis.js";
+import {
+    _restoreFeatureQueryMarkers,
+    hasActiveSelection,
+    scheduleAnalysis,
+} from "./analysis.js";
+import { MODE } from "./config.js";
 import {
     callBridge,
     fetchBytes,
@@ -179,7 +184,14 @@ export async function bootPyodide({ prerendered = false } = {}) {
             const summary = callBridge(
                 "inventory_summary_for_mode", "wildcard",
             );
-            if (summary) _adoptFeaturePaneState(summary);
+            if (summary) {
+                _adoptFeaturePaneState(summary);
+                // Re-apply any FEAT-mode query markers clicked during
+                // the reveal-to-ready window onto the rebuilt rows.
+                if (state.mode === MODE.FEAT_TO_SEG) {
+                    _restoreFeatureQueryMarkers();
+                }
+            }
         }
         if (hasActiveSelection()) scheduleAnalysis();
         else renderEmptyAnalysisHints();

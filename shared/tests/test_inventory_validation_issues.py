@@ -144,6 +144,19 @@ _CASES: tuple[tuple[str, Any], ...] = (
         },
     ),
     (
+        _IssueCodes.SEQUENCES_KEY_COLLISION,
+        {
+            "features": ["Voice"],
+            "segments": {"tsʼ": {"Voice": "+"}},
+            "metadata": {
+                "segment_sequences": {
+                    "ts'": {"Voice": ["+", "-"]},
+                    "tsʼ": {"Voice": ["+", "-"]},
+                }
+            },
+        },
+    ),
+    (
         # A bare string is iterable; reading "+-" as two phases would
         # be a silent misparse rather than an error.
         _IssueCodes.SEQUENCE_NOT_LIST,
@@ -170,6 +183,16 @@ _CASES: tuple[tuple[str, Any], ...] = (
         },
     ),
     (
+        # Unhashable nested list inside sequence must yield
+        # ValidationError instead of crashing with TypeError.
+        _IssueCodes.SEQUENCE_VALUE_INVALID,
+        {
+            "features": ["Voice"],
+            "segments": {"p": {"Voice": "+"}},
+            "metadata": {"segment_sequences": {"p": {"Voice": [["+"]]}}},
+        },
+    ),
+    (
         _IssueCodes.SECONDARY_NOT_OBJECT,
         {
             "features": ["Voice"],
@@ -186,11 +209,34 @@ _CASES: tuple[tuple[str, Any], ...] = (
         },
     ),
     (
+        _IssueCodes.SECONDARY_KEY_COLLISION,
+        {
+            "features": ["Voice"],
+            "segments": {"tsʼ": {"Voice": "+"}},
+            "metadata": {
+                "segment_secondary": {
+                    "ts'": {"Voice": "-"},
+                    "tsʼ": {"Voice": "-"},
+                }
+            },
+        },
+    ),
+    (
         _IssueCodes.SECONDARY_VALUE_INVALID,
         {
             "features": ["Voice"],
             "segments": {"p": {"Voice": "+"}},
             "metadata": {"segment_secondary": {"p": {"Voice": "q"}}},
+        },
+    ),
+    (
+        # Unhashable list as secondary feature value must yield
+        # ValidationError instead of crashing with TypeError.
+        _IssueCodes.SECONDARY_VALUE_INVALID,
+        {
+            "features": ["Voice"],
+            "segments": {"p": {"Voice": "+"}},
+            "metadata": {"segment_secondary": {"p": {"Voice": ["+"]}}},
         },
     ),
 )
@@ -241,3 +287,44 @@ def test_issue_paths_are_specific() -> None:
         )
     paths = {vi.path for vi in ex.value.validation_issues}
     assert ("features", 1) in paths
+
+
+def test_contour_metadata_segment_keys_canonicalized() -> None:
+    """Contour metadata keyed by a not-yet-normalized segment label
+    (e.g. ASCII apostrophe ``ts'``) must be canonicalized onto the
+    same key as ``inventory.segments`` (``tsʼ``) rather than silently
+    dropped when reading :py:meth:`Inventory.sequences`."""
+    inv = Inventory.parse(
+        {
+            "features": ["Consonantal", "Continuant"],
+            "segments": {"ts'": {"Consonantal": "+", "Continuant": "-"}},
+            "metadata": {
+                "segment_sequences": {"ts'": {"Continuant": ["-", "+"]}},
+                "segment_secondary": {"ts'": {"Continuant": "+"}},
+            },
+        }
+    )
+    assert list(inv.segments) == ["tsʼ"]
+    assert inv.metadata["segment_sequences"] == {
+        "tsʼ": {"Continuant": ("-", "+")}
+    }
+    assert inv.metadata["segment_secondary"] == {"tsʼ": {"Continuant": "+"}}
+    assert inv.sequences("tsʼ") == {
+        "Consonantal": ("+",),
+        "Continuant": ("-", "+"),
+    }
+
+
+def test_contour_metadata_dict_values_raise_validation_error() -> None:
+    """Unhashable dict values inside contour channels must raise
+    ValidationError instead of TypeError."""
+    for channel in ("segment_sequences", "segment_secondary"):
+        leaf: Any = [{"a": 1}] if channel == "segment_sequences" else {"a": 1}
+        with pytest.raises(ValidationError):
+            Inventory.parse(
+                {
+                    "features": ["Voice"],
+                    "segments": {"p": {"Voice": "+"}},
+                    "metadata": {channel: {"p": {"Voice": leaf}}},
+                }
+            )

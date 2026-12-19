@@ -157,7 +157,11 @@ export function renderSegmentsWithVisibility() {
 function _segmentClassLabels() {
     const labels = (state.seg_groups || []).map((g) => g.name);
     const chart = state.seg_vowel_chart;
-    if (chart && Array.isArray(chart.cells) && chart.cells.length) {
+    if (
+        chart
+        && ((Array.isArray(chart.cells) && chart.cells.length)
+            || (Array.isArray(chart.diphthongs) && chart.diphthongs.length))
+    ) {
         labels.push(VOWEL_CLASS_LABEL);
     }
     if ((state.seg_vocoids || []).length) {
@@ -181,6 +185,11 @@ function _segmentsInClass(label) {
                 for (const s of cell.segs || []) {
                     if (s && s.seg) out.push(s.seg);
                 }
+            }
+        }
+        if (chart && Array.isArray(chart.diphthongs)) {
+            for (const seg of chart.diphthongs) {
+                if (seg) out.push(seg);
             }
         }
         return out;
@@ -545,11 +554,12 @@ function rebalanceSegmentSpillover(vowelsEl, vowelsFloating) {
     const existing = grid.querySelector(".seg-spillover");
     if (existing) {
         // Restore spilled groups to the pristine single-column state
-        // before re-measuring.
-        while (existing.firstChild) {
-            const child = existing.firstChild;
-            if (child.style) child.style.removeProperty("grid-column");
-            grid.appendChild(child);
+        // before re-measuring (unwrap .seg-spillover-col wrappers in
+        // DOM order so groups return in source order).
+        for (const group of existing.querySelectorAll(".seg-group")) {
+            group.style.removeProperty("grid-column");
+            group.style.removeProperty("grid-row");
+            grid.appendChild(group);
         }
         existing.remove();
         existing.style.removeProperty("--seg-spillover-cols");
@@ -564,8 +574,8 @@ function rebalanceSegmentSpillover(vowelsEl, vowelsFloating) {
     if (!state.bridge) return;
 
     const pad = _segGridPadding(grid);
-    const paneW = Math.max(0, Math.round(grid.clientWidth - pad.left - pad.right));
-    const available = Math.max(0, Math.round(grid.clientHeight - pad.top - pad.bottom));
+    const paneW = Math.max(0, Math.floor(grid.clientWidth - pad.left - pad.right));
+    let available = Math.max(0, Math.floor(grid.clientHeight - pad.top - pad.bottom));
     // Exclude .seg-vocoids so it stays anchored right after .seg-vowels.
     const consonants = [...grid.querySelectorAll(
         ":scope > .seg-group:not(.vowel-chart-group):not(.seg-vocoids)",
@@ -575,13 +585,13 @@ function rebalanceSegmentSpillover(vowelsEl, vowelsFloating) {
     const btnW = _liveBtnWPx();
     const gapPx = _liveBtnGapPx();
     const groupNames = consonants.map((el) => el.dataset.group || "");
-    // Include vertical margins in each group's height so the planner's
-    // fit check matches real rendered scrollHeight instead of firing
-    // spillover while a scrollbar still remains.
+    // Include vertical margins and use sub-pixel-accurate heights so
+    // the planner's fit check matches real rendered scrollHeight
+    // instead of firing spillover while a scrollbar still remains.
     const heights = consonants.map((el) => {
         const cs = window.getComputedStyle(el);
         return Math.ceil(
-            el.offsetHeight
+            el.getBoundingClientRect().height
             + (parseFloat(cs.marginTop) || 0)
             + (parseFloat(cs.marginBottom) || 0),
         );
@@ -590,12 +600,10 @@ function rebalanceSegmentSpillover(vowelsEl, vowelsFloating) {
         (el) => _measureGroupContentWidth(el, btnW, gapPx),
     );
     // Only pass chartRect when the chart is a floated obstacle
-    // beside the consonants; in stacked mode the chart is a full-
-    // width block ABOVE the consonants (not an obstacle) and the
-    // planner would otherwise use max(main_bottom, chart_bottom)
-    // instead of summing them, silently underestimating total
-    // height and skipping spillover that would fit. Desktop
-    // passes chart_rect=None in this case (segment_grid.py:291).
+    // beside the consonants. In stacked mode the chart is a full-
+    // width block ABOVE the consonants inside #seg-grid, so subtract
+    // its outer height from ``available`` instead of passing it as
+    // a floated obstacle.
     if (vowelsEl === undefined) {
         vowelsEl = grid.querySelector(".seg-vowels");
     }
@@ -605,35 +613,32 @@ function rebalanceSegmentSpillover(vowelsEl, vowelsFloating) {
         );
     }
     let chartRect = null;
-    if (vowelsEl && vowelsFloating) {
-        const gridBox = grid.getBoundingClientRect();
+    if (vowelsEl) {
         const vBox = vowelsEl.getBoundingClientRect();
         const vCS = window.getComputedStyle(vowelsEl);
-        const vMarginBottom = parseFloat(vCS.marginBottom) || 0;
-        chartRect = [
-            Math.round(vBox.left - gridBox.left - pad.left),
-            Math.round(vBox.top - gridBox.top - pad.top),
-            Math.round(vBox.width),
-            Math.round(vBox.height + vMarginBottom),
-        ];
+        const vOuterH = Math.ceil(
+            vBox.height
+            + (parseFloat(vCS.marginTop) || 0)
+            + (parseFloat(vCS.marginBottom) || 0),
+        );
+        if (vowelsFloating) {
+            const gridBox = grid.getBoundingClientRect();
+            chartRect = [
+                Math.round(vBox.left - gridBox.left - pad.left),
+                Math.round(vBox.top - gridBox.top - pad.top),
+                Math.round(vBox.width),
+                vOuterH,
+            ];
+        } else {
+            available = Math.max(0, available - vOuterH);
+        }
     }
-    // ``min_col_w`` matches the desktop's half-width spillover column
-    // floor (``slot_col_w = max(1, (n_cols - 1) // 2) * BTN_W + BTN_GAP``)
-    // so both frontends pick balanced columns rather than cramped strips.
-    const nGridCols = Math.min(
-        SEG_GRID_MAX_COLS,
-        Math.max(1, Math.floor((paneW + gapPx) / (btnW + gapPx))),
-    );
-    const maxGroupBtns = Math.max(
-        1,
-        ...consonants.map((el) => el.querySelectorAll(".seg-btn").length),
-    );
-    const nColsForSlot = Math.min(nGridCols, maxGroupBtns);
-    const slotColW = Math.max(
+    // ``min_col_w`` is half the pane width (matching the 16 px CSS
+    // column-gap on .seg-spillover) so spillover forms at most two
+    // wide, balanced, contiguous columns rather than cramped strips.
+    const halfPaneColW = Math.max(
         Math.round(btnW),
-        Math.round(
-            Math.max(1, Math.floor((nColsForSlot - 1) / 2)) * btnW + gapPx,
-        ),
+        Math.floor((paneW - 16) / 2),
     );
     const plan = callBridge(
         "plan_segment_layout",
@@ -643,7 +648,7 @@ function rebalanceSegmentSpillover(vowelsEl, vowelsFloating) {
         paneW,
         available,
         chartRect,
-        slotColW,
+        halfPaneColW,
     );
     if (!plan || plan.spillover_groups.length === 0) return;
     // Clamp the rendered track count to the columns actually occupied
@@ -656,18 +661,28 @@ function rebalanceSegmentSpillover(vowelsEl, vowelsFloating) {
         1,
         Math.min(plan.n_spillover_cols, usedCols),
     );
-    const spillover = existing || document.createElement("div");
-    if (!existing) spillover.className = "seg-spillover";
+    const spillover = document.createElement("div");
+    spillover.className = "seg-spillover";
     spillover.style.setProperty(
         "--seg-spillover-cols",
         String(effectiveCols),
     );
+    // Group each destination column into its own independent flex
+    // column wrapper so CSS Grid's row auto-placement never pushes
+    // column 2 down to column 1's last row, and differing group
+    // heights never stretch neighboring rows.
+    const colContainers = [];
+    for (let c = 0; c < effectiveCols; c++) {
+        const colEl = document.createElement("div");
+        colEl.className = "seg-spillover-col";
+        spillover.appendChild(colEl);
+        colContainers.push(colEl);
+    }
     grid.appendChild(spillover);
-    // Walk spillover_groups in source order so the user reads
-    // column-major top-to-bottom. The bridge already sorted by
-    // LPT; the column_assignment array tells us where each
-    // group lands. Match by tail index first (safe for duplicate
-    // group names), falling back to a per-name queue.
+    // Walk spillover_groups in source order so each column reads
+    // top-to-bottom in contiguous phonological order. Match by tail
+    // index first (safe for duplicate group names), falling back to
+    // a per-name queue.
     const spilloverByName = new Map();
     consonants.forEach((el, idx) => {
         const key = el.dataset.group || `__idx_${idx}`;
@@ -679,7 +694,10 @@ function rebalanceSegmentSpillover(vowelsEl, vowelsFloating) {
     const spillOffset = consonants.length - spillCount;
     for (let i = 0; i < spillCount; i++) {
         const name = plan.spillover_groups[i];
-        const col = plan.spillover_column_assignment[i];
+        const col = Math.max(
+            0,
+            Math.min(effectiveCols - 1, plan.spillover_column_assignment[i]),
+        );
         const byIndex = consonants[spillOffset + i];
         let el = null;
         if (byIndex && (byIndex.dataset.group || "") === name) {
@@ -689,10 +707,7 @@ function rebalanceSegmentSpillover(vowelsEl, vowelsFloating) {
             if (bucket && bucket.length) el = bucket.shift();
         }
         if (!el) continue;
-        // Assign the destination column via CSS grid-column;
-        // groups stack within each column in source order.
-        el.style.gridColumn = String(col + 1);
-        spillover.appendChild(el);
+        colContainers[col].appendChild(el);
     }
 }
 

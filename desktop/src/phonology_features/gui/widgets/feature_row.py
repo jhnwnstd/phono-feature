@@ -225,6 +225,7 @@ class FeatureRow(QWidget):
         self._style_btn(self.minus_btn, "-")
         self.badge = QLabel("·", self)
         self.badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        set_css(self.badge, self._BADGE_NEUTRAL)
         self.badge.hide()
         layout.addWidget(self.name_label)
         layout.addWidget(self.badge)

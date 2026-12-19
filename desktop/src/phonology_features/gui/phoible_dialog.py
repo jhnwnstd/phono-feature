@@ -491,7 +491,8 @@ class PhoibleDialog(QDialog):
         name = QLabel(descriptor.source_short, row)
         name.setFont(QFont("Noto Sans", 10, QFont.Weight.DemiBold))
         set_css(name, f"color: {C['text']}; background: transparent;")
-        count = QLabel(f"{descriptor.segment_count} segments", row)
+        seg_noun = "segment" if descriptor.segment_count == 1 else "segments"
+        count = QLabel(f"{descriptor.segment_count} {seg_noun}", row)
         count.setFont(QFont("Noto Sans", 9))
         set_css(count, f"color: {C['text_dim']}; background: transparent;")
         header.addWidget(name)
