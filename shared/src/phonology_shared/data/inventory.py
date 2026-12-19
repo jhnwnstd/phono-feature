@@ -172,11 +172,14 @@ class _IssueCodes:
     SEQUENCES_KEY_COLLISION = "sequences.key_canonical_collision"
     SEQUENCE_NOT_LIST = "sequences.not_list"
     SEQUENCE_EMPTY = "sequences.empty"
+    SEQUENCE_OVER_CAP = "sequences.over_cap"
     SEQUENCE_VALUE_INVALID = "sequences.value_invalid"
+    SEQUENCE_FEATURE_COLLISION = "sequences.feature_key_collision"
     SECONDARY_NOT_OBJECT = "secondary.not_object"
     SECONDARY_BUNDLE_NOT_OBJECT = "secondary.bundle_not_object"
     SECONDARY_KEY_COLLISION = "secondary.key_canonical_collision"
     SECONDARY_VALUE_INVALID = "secondary.value_invalid"
+    SECONDARY_FEATURE_COLLISION = "secondary.feature_key_collision"
 
 
 @dataclass(slots=True)
@@ -536,6 +539,15 @@ def parse_inventory_json_text(text: str, source: str) -> Any:
     the parsed JSON object on success; callers still pass it
     through :py:meth:`Inventory.parse` for schema validation.
     """
+    if len(text) > MAX_INVENTORY_FILE_BYTES or (
+        len(text) > MAX_INVENTORY_FILE_BYTES // 4
+        and len(text.encode("utf-8", errors="surrogatepass"))
+        > MAX_INVENTORY_FILE_BYTES
+    ):
+        limit_mb = MAX_INVENTORY_FILE_BYTES // (1024 * 1024)
+        raise ValidationError(
+            (f"{source}: input exceeds the {limit_mb} MB limit",)
+        )
     try:
         return json.loads(
             text,
@@ -546,6 +558,10 @@ def parse_inventory_json_text(text: str, source: str) -> Any:
         raise ValidationError((f"{source}: {e}",)) from e
     except _NonFiniteJSONValue as e:
         raise ValidationError((f"{source}: {e}",)) from e
+    except RecursionError as e:
+        raise ValidationError(
+            (f"{source}: JSON nesting is too deep to parse",)
+        ) from e
     except json.JSONDecodeError as e:
         raise ValidationError(
             (f"{source}: invalid JSON ({e.msg} on line {e.lineno})",)
@@ -726,36 +742,64 @@ class Inventory:
         """
         basename = os.path.basename(path)
         _log.debug("inventory load start: %s", basename)
-        # Cap before opening: refuse comically large files instead of
-        # letting json.load allocate gigabytes trying to parse them.
-        # getsize raises FileNotFoundError if the path is missing; let
-        # the open() below produce the canonical error.
+        # Open once and fstat the descriptor so the regular-file and
+        # size checks cannot race with a symlink/file swap (TOCTOU) and
+        # non-regular files (FIFOs, devices, directories) are rejected
+        # without blocking. O_NONBLOCK avoids blocking on POSIX FIFOs.
+        limit_mb = MAX_INVENTORY_FILE_BYTES // (1024 * 1024)
+        flags = (
+            os.O_RDONLY
+            | getattr(os, "O_NONBLOCK", 0)
+            | getattr(os, "O_BINARY", 0)
+        )
         try:
-            size = os.path.getsize(path)
-        except OSError:
-            size = 0
-        if size > MAX_INVENTORY_FILE_BYTES:
-            limit_mb = MAX_INVENTORY_FILE_BYTES // (1024 * 1024)
-            _log.warning(
-                "inventory load failed: %s: file too large (%d bytes > %d)",
-                basename,
-                size,
-                MAX_INVENTORY_FILE_BYTES,
-            )
-            raise ValidationError(
-                (
-                    f"{path}: file is {size // (1024 * 1024)} MB, "
-                    f"larger than the {limit_mb} MB limit",
+            fd = os.open(path, flags)
+            try:
+                st = os.fstat(fd)
+                if not stat.S_ISREG(st.st_mode):
+                    _log.warning(
+                        "inventory load failed: %s: not a regular file",
+                        basename,
+                    )
+                    raise ValidationError((f"{path}: not a regular file",))
+                if st.st_size > MAX_INVENTORY_FILE_BYTES:
+                    _log.warning(
+                        "inventory load failed: %s: file too large "
+                        "(%d bytes > %d)",
+                        basename,
+                        st.st_size,
+                        MAX_INVENTORY_FILE_BYTES,
+                    )
+                    raise ValidationError(
+                        (
+                            f"{path}: file is "
+                            f"{st.st_size // (1024 * 1024)} MB, "
+                            f"larger than the {limit_mb} MB limit",
+                        )
+                    )
+                with os.fdopen(fd, "rb") as f:
+                    fd = -1
+                    raw_bytes = f.read(MAX_INVENTORY_FILE_BYTES + 1)
+            finally:
+                if fd >= 0:
+                    os.close(fd)
+            if len(raw_bytes) > MAX_INVENTORY_FILE_BYTES:
+                _log.warning(
+                    "inventory load failed: %s: file too large (> %d bytes)",
+                    basename,
+                    MAX_INVENTORY_FILE_BYTES,
                 )
-            )
-        try:
+                raise ValidationError(
+                    (f"{path}: file is larger than the {limit_mb} MB limit",)
+                )
             # ``utf-8-sig`` transparently consumes a leading UTF-8 BOM.
             # Notepad, Excel, and many other Windows tools add one;
             # plain utf-8 would raise a cryptic "Unexpected UTF-8 BOM"
             # that tells a linguist nothing actionable. The codec
             # behaves identically to utf-8 for files without a BOM.
-            with open(path, encoding="utf-8-sig") as f:
-                text = f.read()
+            text = raw_bytes.decode("utf-8-sig")
+        except ValidationError:
+            raise
         except FileNotFoundError as e:
             _log.warning("inventory load failed: %s: file not found", basename)
             raise ValidationError((f"{path}: file not found",)) from e
@@ -979,9 +1023,7 @@ def atomic_write_json(path: str | os.PathLike[str], data: Any) -> None:
         try:
             mode = stat.S_IMODE(os.stat(path).st_mode)
         except FileNotFoundError:
-            umask = os.umask(0)
-            os.umask(umask)
-            mode = 0o666 & ~umask
+            mode = 0o666 & ~_read_process_umask()
         os.chmod(tmp_path, mode)
 
         os.replace(tmp_path, path)
@@ -1002,6 +1044,23 @@ def atomic_write_json(path: str | os.PathLike[str], data: Any) -> None:
                 pass
 
     _log.info("atomic write complete: %s", basename)
+
+
+def _read_process_umask() -> int:
+    """Read the process umask without mutating global state.
+
+    On Linux, ``/proc/self/status`` exposes ``Umask:`` as an octal
+    integer. Elsewhere, fall back to ``0o022`` so atomic writes never
+    call ``os.umask(0)``.
+    """
+    try:
+        with open("/proc/self/status", encoding="ascii") as f:
+            for line in f:
+                if line.startswith("Umask:"):
+                    return int(line.split(":", 1)[1].strip(), 8)
+    except (OSError, ValueError):
+        pass
+    return 0o022
 
 
 def _fsync_directory_best_effort(directory: str) -> None:

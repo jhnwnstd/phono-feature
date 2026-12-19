@@ -127,6 +127,7 @@ function _buildFeatureRow(feat) {
     // an INLP glossary entry get an <a> inside .feat-name so flex and
     // small-caps still apply; underline styling in .feat-glossary-link.
     const glossaryUrl = state.featureGlossary
+        && Object.hasOwn(state.featureGlossary, feat)
         ? state.featureGlossary[feat]
         : undefined;
     if (glossaryUrl) {
@@ -287,7 +288,6 @@ export function activateMode(mode, { run = true } = {}) {
             }
         }
         _restoreFeatureQueryMarkers();
-        state.last_suggested = [];
         syncAnalysisActionButtons();
     }
 
@@ -358,12 +358,18 @@ export function _applySegmentStates(stateFor) {
 // so a segment absent from the map takes that baseline.
 function _applySegmentStateMap(segmentStates, defaultState) {
     const fallback = defaultState ?? "default";
-    _applySegmentStates((seg) => segmentStates?.[seg] ?? fallback);
+    _applySegmentStates((seg) => (
+        segmentStates && Object.hasOwn(segmentStates, seg)
+            ? segmentStates[seg]
+            : fallback
+    ));
 }
 
 export function _applyFeatureRowStates(featureRows) {
     for (const [feat, rec] of state.feat_rows) {
-        const rowState = featureRows?.[feat];
+        const rowState = featureRows && Object.hasOwn(featureRows, feat)
+            ? featureRows[feat]
+            : undefined;
         const value = rowState?.value ?? "";
         const shared = rowState?.shared === true;
         const contrastive = rowState?.contrastive === true;
@@ -403,9 +409,6 @@ function _runAnalysis(token, bridgeFn, arg, applyFeatureRows, ...extra) {
         return;
     }
     if (token !== state.analysis_token) return;
-    state.last_suggested = applyFeatureRows && Array.isArray(result.suggested)
-        ? result.suggested.slice()
-        : [];
     setAnalysisTabs(result.analysis_tabs);
     _applySegmentStateMap(
         result.segment_states, result.default_segment_state,
@@ -536,7 +539,6 @@ export function clearAnalysisTabs() {
     nodes.analysisTabContrasts.removeAttribute("aria-disabled");
     nodes.analysisTabClass.dataset.classState = "neutral";
     state.lastAnalysisHtml = {};
-    state.last_suggested = [];
     activateAnalysisTab("class");
 }
 
@@ -573,30 +575,8 @@ export function getActiveAnalysisPanel() {
     return nodes.analysisContentClass;
 }
 
-/** Suggested completion segments that currently have a visible button
- *  in the grid (hidden classes are excluded). */
-function _visibleSuggestedSegments() {
-    return (state.last_suggested || []).filter(
-        (seg) => state.seg_buttons.has(seg),
-    );
-}
-
-/** Sync the analysis pane's Complete class and Copy buttons. */
+/** Sync the analysis pane's Copy button. */
 export function syncAnalysisActionButtons() {
-    if (nodes.analysisCompleteBtn) {
-        const count = state.mode === MODE.SEG_TO_FEAT
-            ? _visibleSuggestedSegments().length
-            : 0;
-        nodes.analysisCompleteBtn.hidden = count === 0;
-        if (count > 0) {
-            const word = count === 1 ? "segment" : "segments";
-            nodes.analysisCompleteBtn.title =
-                `Add ${count} ${word} to form a natural class`;
-        } else {
-            nodes.analysisCompleteBtn.title =
-                "Select the segments needed to form a natural class";
-        }
-    }
     if (nodes.analysisCopyBtn) {
         const panel = getActiveAnalysisPanel();
         const text = panel
@@ -653,7 +633,6 @@ export function restoreClearUndo() {
     state.selected_features = cloneFeatureSpec(snap.selected_features);
     state.saved_seg_state = [];
     state.saved_feat_state = emptyFeatureSpec();
-    state.last_suggested = [];
 
     if (isS2F) {
         const selectedSet = new Set(state.selected_segments);
@@ -669,27 +648,4 @@ export function restoreClearUndo() {
     if (state.bridge) runAnalysis();
     else syncAnalysisActionButtons();
     relayoutSegments();
-}
-
-/** Append any missing visible suggested completion segments and re-analyze. */
-export function completeNaturalClass() {
-    if (state.mode !== MODE.SEG_TO_FEAT) return;
-    const additions = _visibleSuggestedSegments();
-    if (!additions.length) return;
-    const existing = new Set(state.selected_segments);
-    let changed = false;
-    for (const seg of additions) {
-        if (!existing.has(seg)) {
-            state.selected_segments.push(seg);
-            existing.add(seg);
-            changed = true;
-        }
-    }
-    if (!changed) return;
-    clearUndoSnapshot();
-    triggerHaptic();
-    _applySegmentStates(
-        (seg) => (existing.has(seg) ? "selected" : "default"),
-    );
-    runAnalysis();
 }

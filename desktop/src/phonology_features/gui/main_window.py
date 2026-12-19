@@ -9,11 +9,12 @@ PyQt6 GUI for the Segment & Feature Engine.
 from __future__ import annotations
 
 import os
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, cast
 
+from PyQt6 import sip
 from PyQt6.QtCore import (
     QEvent,
     QObject,
@@ -75,6 +76,7 @@ from phonology_features.gui.help import (
     show_help_dialog,
 )
 from phonology_features.gui.style_utils import (
+    apply_app_palette,
     set_css,
 )
 from phonology_features.gui.themed_widgets import (
@@ -82,6 +84,7 @@ from phonology_features.gui.themed_widgets import (
     _clear_btn_style,
     _match_mode_btn_style,
     _ThemedCard,
+    _ThemedPanel,
     _ThemedSplitter,
 )
 from phonology_features.gui.vowel_chart import VowelChartWidget
@@ -262,7 +265,9 @@ class MainWindow(QMainWindow):
             if saved_match_mode == str(MatchMode.WILDCARD)
             else MatchMode.STRICT
         )
-        set_css(self, f"background-color: {C['bg']};")
+        # Seed the application palette so QMainWindow and system
+        # dialogs pick up C['bg'] without a per-window stylesheet.
+        apply_app_palette()
         # 40 ms debounce for selection-change analysis: crisp enough to
         # feel instant (matching the web) while still batching rapid
         # multi-click bursts into one engine pass.
@@ -511,9 +516,6 @@ class MainWindow(QMainWindow):
         splitter.setStretchFactor(1, 0)
         self.analysis = AnalysisPanel(central)
         self.analysis.copied_message.connect(self._on_analysis_copied)
-        self.analysis.complete_class_requested.connect(
-            self._on_complete_class_requested
-        )
         self._vsplit = _ThemedSplitter(Qt.Orientation.Vertical, central)
         self._vsplit.addWidget(splitter)
         self._vsplit.addWidget(self.analysis)
@@ -543,7 +545,7 @@ class MainWindow(QMainWindow):
         # height so it can never render a drag cursor or stripe.
         self._vsplit.setHandleWidth(0)
         # Deferred re-apply after Qt's post-construction polish (see above).
-        QTimer.singleShot(0, lambda: self._vsplit.setHandleWidth(0))
+        QTimer.singleShot(0, self._zero_vsplit_handle)
         handle = self._vsplit.handle(1)
         if handle is not None:
             handle.setEnabled(False)
@@ -592,16 +594,23 @@ class MainWindow(QMainWindow):
         # empty rather than echoing a mode hint here.
         self.status.set_summary("")
 
-    def _build_segment_panel(self, parent: QWidget | None = None) -> QFrame:
+    def _zero_vsplit_handle(self) -> None:
+        """Re-zero the vertical splitter handle after Qt's initial
+        polish pass if the window and splitter are still alive."""
+        if sip.isdeleted(self) or sip.isdeleted(self._vsplit):
+            return
+        self._vsplit.setHandleWidth(0)
+
+    def _build_segment_panel(
+        self, parent: QWidget | None = None
+    ) -> _ThemedPanel:
         """Build the left (segment) panel: title, Clear button, scroll
         area containing the consonant grid + vowel chart side by side.
-        The container's stylesheet has both active and inactive rules
-        keyed off the ``active`` Qt property so mode toggles polish
-        in place without cascading through descendants.
+        The container paints its own bg/border from the live palette so
+        mode and theme toggles never cascade a re-polish to descendants.
         """
-        container = QFrame(parent)
+        container = _ThemedPanel(parent)
         container.setObjectName("seg_panel")
-        set_css(container, ModeController.panel_chrome_qss("seg_panel"))
         vlay = QVBoxLayout(container)
         vlay.setContentsMargins(14, 14, 14, 10)
         vlay.setSpacing(10)
@@ -772,10 +781,11 @@ class MainWindow(QMainWindow):
         vlay.addWidget(self.seg_hint)
         return container
 
-    def _build_feature_panel(self, parent: QWidget | None = None) -> QFrame:
-        container = QFrame(parent)
+    def _build_feature_panel(
+        self, parent: QWidget | None = None
+    ) -> _ThemedPanel:
+        container = _ThemedPanel(parent)
         container.setObjectName("feat_panel")
-        set_css(container, ModeController.panel_chrome_qss("feat_panel"))
         # Width floor + stretch policy from the constraint table. The
         # hsplit applies the panel's ``FEAT_MIN_W`` separately (at the
         # splitter-add site) so a future ``setMinimumWidth(0)`` reset
@@ -1125,9 +1135,10 @@ class MainWindow(QMainWindow):
     def _open_editor(self) -> None:
         self._dialogs.open_editor()
 
-    def _load_path(self, path: str) -> None:
+    def _load_path(self, path: str) -> bool:
         """Load an inventory JSON. Shared by the dropdown, Browse, and
-        the file-system watcher's auto-reload path. One try/except
+        the file-system watcher's auto-reload path. Returns ``True`` on
+        success and ``False`` if loading failed validation. One try/except
         handles every failure mode because ``Inventory.load`` wraps
         ``OSError`` and ``JSONDecodeError`` as ``ValidationError``."""
         path = os.path.abspath(path)
@@ -1154,7 +1165,7 @@ class MainWindow(QMainWindow):
             prev_path = self._inv_dir.current_path
             idx = self.inventory_combo.findData(prev_path) if prev_path else -1
             self.inventory_combo.setCurrentIndex(idx if idx >= 0 else 0)
-            return
+            return False
         # Counts come from the inventory (engine.segments/features are
         # the inventory's own), so the message is independent of the
         # swap order inside _activate_inventory.
@@ -1167,6 +1178,7 @@ class MainWindow(QMainWindow):
             ),
             register=lambda: self._inv_dir.register_loaded_path(path),
         )
+        return True
 
     def _populate_after_load(self) -> None:
         """Rebuild segment + feature widgets for the freshly-loaded engine.
@@ -1223,11 +1235,7 @@ class MainWindow(QMainWindow):
         # reaches. The multiclass count (rows the glyph spans) drives the
         # display cue; it is a DISPLAY count, read from the producer's
         # grouping, never fed back into membership.
-        multiclass = {
-            seg: sum(seg in segs for segs in groups.values())
-            for segs in groups.values()
-            for seg in segs
-        }
+        multiclass = Counter(seg for segs in groups.values() for seg in segs)
         consonant_buttons: dict[tuple[str, str], SegmentButton] = {}
         for manner, segs in groups.items():
             for seg in segs:
@@ -2041,9 +2049,6 @@ class MainWindow(QMainWindow):
             seg_state = seg_states.get(seg, seg_default)
             for btn in btns:
                 btn.set_state(seg_state)
-        visible = self._visible_segments()
-        visible_suggested = [s for s in summary["suggested"] if s in visible]
-        self.analysis.set_suggested_segments(visible_suggested)
         self._apply_analysis_tabs(summary["analysis_tabs"])
 
     def _update_feat_to_seg(self) -> None:
@@ -2065,35 +2070,10 @@ class MainWindow(QMainWindow):
             state = seg_states.get(seg, seg_default)
             for btn in btns:
                 btn.set_state(state)
-        self.analysis.set_suggested_segments([])
         self._apply_analysis_tabs(summary["analysis_tabs"])
 
     def _on_analysis_copied(self, message: str) -> None:
         self.status.showMessage(message, 2500)
-
-    def _on_complete_class_requested(self) -> None:
-        """Append any visible suggested segments to form a natural class."""
-        if not self.engine or self._mode_ctrl.mode != Mode.SEG_TO_FEAT:
-            return
-        visible = self._visible_segments()
-        suggested = [
-            s for s in self.analysis._suggested_segments if s in visible
-        ]
-        if not suggested:
-            return
-        added = False
-        for seg in suggested:
-            if seg not in self._selected_segments:
-                self._session.toggle_segment(seg, True)
-                added = True
-            for btn in self._seg_buttons.get(seg, []):
-                btn.setChecked(True)
-                btn.set_state(SegmentState.SELECTED)
-        if added:
-            self._clear_undo_reset()
-            self._debounce.stop()
-            with self._batched_updates():
-                self._update_seg_to_feat()
 
     def _clear_undo_reset(self) -> None:
         self._clear_undo = None

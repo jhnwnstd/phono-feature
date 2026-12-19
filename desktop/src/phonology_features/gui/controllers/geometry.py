@@ -391,14 +391,10 @@ class GeometryController:
             # "analysis as tall as it can be" preference).
             if not self.has_saved_splitter:
                 self.apply_splitter_sizes(seg_need_w, feat_need_w, top_need_h)
-            else:
-                # Inventory-swap path: keep the user's vsplit size
-                # stable so the analysis pane does not jitter across
-                # loads. The seg / feat panel ``setMinimumHeight``
-                # calls above already announced the new content
-                # ceiling; Qt's layout pass picks it up without us
-                # writing splitter sizes.
-                self.reflow_top_pane_only(top_need_h)
+            # Inventory-swap path: keep the user's vsplit size stable so
+            # the analysis pane does not jitter across loads. The
+            # setMinimumHeight calls above already announced the new
+            # content ceiling for Qt's normal layout pass.
 
     def fit_window_to_size(
         self, screen: QScreen | None, need_w: int, need_h: int
@@ -553,24 +549,6 @@ class GeometryController:
             self._vsplit.setSizes([top_h, total - top_h])
             return
         QTimer.singleShot(0, lambda: self.fit_vsplit_after_layout(top_need_h))
-
-    def reflow_top_pane_only(self, top_need_h: int) -> None:
-        """Re-run the seg-pane spillover and feature-pane layout for
-        the new inventory without changing the vsplit sizes. Called
-        on inventory swaps after the first launch so the user's
-        established analysis-pane height stays stable.
-
-        ``top_need_h`` is kept as a parameter for symmetry with
-        :py:meth:`apply_splitter_sizes` and for the future case
-        where a very tall new inventory would push the cap (the
-        analysis floor is sacrosanct via ``setMinimumHeight``, so the
-        top pane's content overflows into its internal scroll area
-        rather than mutating the vsplit). No splitter writes here, so
-        layout reflow alone via Qt's normal resize-event path picks
-        up the new top-pane content from the panel's
-        ``setMinimumHeight`` that ``fit_to_content`` just applied.
-        """
-        del top_need_h  # unused, reserved for future cap-aware logic
 
     def fit_vsplit_after_layout(self, top_need_h: int) -> None:
         """Vertical-only fallback for the case in

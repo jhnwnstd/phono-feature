@@ -331,7 +331,7 @@ dialog form {
 /* Help-window body: paragraphs + one bullet list. Reading measure. */
 .dialog-body {
   color: var(--text);
-  font-size: var(--font-size-body);
+  font-size: var(--font-size-base);
   line-height: 1.5;
   max-width: 62ch;
 }
@@ -469,7 +469,7 @@ dialog input[type="text"]:focus-visible {
   background: var(--bg);
   color: var(--text);
   font: inherit;
-  font-family: var(--mono-family, ui-monospace, monospace);
+  font-family: var(--font-ipa);
   resize: vertical;
 }
 .setup-dialog textarea:focus-visible {
@@ -623,7 +623,7 @@ dialog input[type="text"]:focus-visible {
 }
 .phoible-results li:hover,
 .phoible-results li.is-highlighted {
-  background: var(--accent-soft);
+  background: var(--accent-light);
   color: var(--accent);
 }
 /* Empty-search "no matches" hint. */
@@ -664,7 +664,7 @@ dialog input[type="text"]:focus-visible {
 }
 .phoible-source-card:has(input:checked) {
   border-color: var(--accent);
-  background: var(--accent-soft);
+  background: var(--accent-light);
 }
 .phoible-source-card input[type="radio"] {
   margin-top: 3px;
@@ -729,7 +729,7 @@ dialog input[type="text"]:focus-visible {
 /* Flat <ul> so screen readers announce "list of N"; fixed 3-row
    height so arrowing between sources doesn't resize the dialog. */
 .phoible-segments {
-  font-family: var(--mono-family, ui-monospace, monospace);
+  font-family: var(--font-ipa);
   color: var(--text-dim);
   font-size: 0.9em;
   line-height: 1.4;
@@ -1974,17 +1974,6 @@ body[data-input="mouse"] .feat-btn[data-polarity="-"]:hover {
   opacity: 0.45;
   cursor: not-allowed;
 }
-.analysis-complete-btn {
-  color: var(--accent);
-  border-color: var(--accent);
-  background: var(--accent-light);
-  font-weight: 600;
-}
-.analysis-complete-btn:hover:not(:disabled) {
-  background: var(--accent);
-  color: var(--btn-primary-text);
-  border-color: var(--accent);
-}
 /* Class-tab colour cues, replacing the previous "Natural class:
    Yes/No" body text. The state attribute is set by JS from the
    shared ``analysis_tabs.class_state`` field. Tab BACKGROUND
@@ -2445,7 +2434,7 @@ progress {
 .editor-grid-pane-data   { grid-column: 2; grid-row: 2; overflow: auto; }
 .editor-grid {
   border-collapse: collapse;
-  font-family: var(--mono-family, ui-monospace, monospace);
+  font-family: var(--font-ipa);
   /* Explicit so the JS shrink measures the SAME size it renders. */
   font-size: var(--font-size-control);
 }

@@ -17,11 +17,15 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import urlsplit
 
 # A bare DOI: ``10.<registrant>/<suffix>``. Suffix is permissive (the
-# DOI spec allows almost anything); we only require a non-empty,
-# whitespace-free tail so a citation sentence is not mistaken for one.
-_DOI_RE = re.compile(r"^10\.\d{4,9}/\S+$")
+# DOI spec allows almost anything), excluding whitespace, quotes,
+# angle brackets, and ASCII control characters so markup cannot slip in.
+_DOI_RE = re.compile(r"""^10\.\d{4,9}/[^\s"'<>\x00-\x1f\x7f]+$""")
+
+_ALLOWED_KINDS: frozenset[str] = frozenset({"url", "doi", "citation", "none"})
+_ALLOWED_SCHEMES: frozenset[str] = frozenset({"http", "https"})
 
 # Affordance label. Kept here (not per-frontend) so the two UIs show
 # the same word.
@@ -57,10 +61,20 @@ class SourceLink:
         """Rebuild from :py:meth:`as_dict` (or an empty value)."""
         if not isinstance(data, dict):
             return NONE_SOURCE
+        kind = str(data.get("kind", "none"))
+        if kind not in _ALLOWED_KINDS:
+            return NONE_SOURCE
+        href = str(data.get("href", ""))
+        if href:
+            scheme = urlsplit(href).scheme.lower()
+            if scheme not in _ALLOWED_SCHEMES:
+                return NONE_SOURCE
+        elif kind in ("url", "doi"):
+            return NONE_SOURCE
         return cls(
-            kind=str(data.get("kind", "none")),
+            kind=kind,
             text=str(data.get("text", "")),
-            href=str(data.get("href", "")),
+            href=href,
             label=str(data.get("label", SOURCE_LABEL)),
         )
 

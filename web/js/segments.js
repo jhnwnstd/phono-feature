@@ -17,7 +17,7 @@ import {
 } from "./analysis.js";
 import { STATUS_TEXT } from "./config.js";
 import { callBridge, nodes } from "./infra.js";
-import { _rootCS, detachResizeObserver, parseCSSLength } from "./measure.js";
+import { detachResizeObserver, parseCSSLength } from "./measure.js";
 import { _buildSegmentButton } from "./seg_button.js";
 import { VOCOID_CLASS_LABEL, VOWEL_CLASS_LABEL, state } from "./state.js";
 import { _buildVowelChart } from "./vowel_chart.js";
@@ -366,15 +366,6 @@ export function relayoutSegments() {
     }
 }
 
-// Per-button stride cached once at boot. Source of truth lives
-// in the CSS variables baked from ``constants.BTN_W`` /
-// ``constants.BTN_GAP`` by ``web/scripts/build.py``; reading them
-// per relayout walks the cascade on every splitter drag. NaN
-// values mean the read happened before the relay attached;
-// callers fall back to the literal defaults in that case.
-let _BTN_W_CSS = NaN;
-let _BTN_GAP_CSS = NaN;
-
 // Web's PLATFORM ADJUSTMENT to the shared canonical chart-width
 // floor (``MIN_VOWEL_CHART_W_PX`` in layout.py, relayed as
 // ``--min-vowel-chart-w`` via build.py). The architectural
@@ -388,11 +379,6 @@ const WEB_VOWEL_CHART_W_ADJ = 0;
 
 function _vowelChartWFloor() {
     return parseCSSLength("--min-vowel-chart-w", 320) + WEB_VOWEL_CHART_W_ADJ;
-}
-
-export function _refreshButtonStrideCache() {
-    _BTN_W_CSS = parseFloat(_rootCS.getPropertyValue("--seg-btn-w"));
-    _BTN_GAP_CSS = parseFloat(_rootCS.getPropertyValue("--seg-btn-gap"));
 }
 
 const SEG_GRID_MAX_COLS = 30;
@@ -561,8 +547,8 @@ function rebalanceSegmentSpillover(vowelsEl, vowelsFloating) {
             group.style.removeProperty("grid-row");
             grid.appendChild(group);
         }
-        existing.remove();
         existing.style.removeProperty("--seg-spillover-cols");
+        existing.remove();
     }
 
     // Bridge path: ``plan_segment_layout`` returns the FULL plan

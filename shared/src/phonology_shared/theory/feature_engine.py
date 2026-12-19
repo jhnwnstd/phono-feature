@@ -24,6 +24,7 @@ table feeding :py:meth:`segment_distance`) build lazily via
 from __future__ import annotations
 
 import logging
+from collections import OrderedDict
 from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
@@ -45,6 +46,9 @@ _log = logging.getLogger(__name__)
 # is the same object; callers cannot mutate it, and there is no
 # per-call allocation.
 _EMPTY_BUNDLE: Mapping[str, str] = MappingProxyType({})
+
+_BUNDLE_CACHE_MAXSIZE = 512
+_DEFAULT_MAX_BUNDLE_NODES = 200_000
 
 
 class MatchMode(StrEnum):
@@ -261,10 +265,10 @@ class FeatureEngine:
         # wider, so its minimal bundles are typically shorter). Stored
         # as tuples of MappingProxyType so a caller cannot mutate the
         # cached result and corrupt later queries on the same input.
-        self._bundle_cache: dict[
+        self._bundle_cache: OrderedDict[
             tuple[frozenset[str], MatchMode],
             tuple[Mapping[str, str], ...],
-        ] = {}
+        ] = OrderedDict()
 
     @classmethod
     def from_path(cls, path: str) -> FeatureEngine:
@@ -464,6 +468,24 @@ class FeatureEngine:
         """
         return tuple(f for f in self._inventory.features if self.spec_segs[f])
 
+    def _bundle_cache_get(
+        self, key: tuple[frozenset[str], MatchMode]
+    ) -> tuple[Mapping[str, str], ...] | None:
+        cached = self._bundle_cache.get(key)
+        if cached is not None:
+            self._bundle_cache.move_to_end(key)
+        return cached
+
+    def _bundle_cache_put(
+        self,
+        key: tuple[frozenset[str], MatchMode],
+        value: tuple[Mapping[str, str], ...],
+    ) -> None:
+        self._bundle_cache[key] = value
+        self._bundle_cache.move_to_end(key)
+        while len(self._bundle_cache) > _BUNDLE_CACHE_MAXSIZE:
+            self._bundle_cache.popitem(last=False)
+
     def active_features_for_mode(self, mode: MatchMode) -> tuple[str, ...]:
         """Active-feature list appropriate for ``mode``.
 
@@ -474,6 +496,7 @@ class FeatureEngine:
         mode lets users query features that are uniformly
         unspecified, so the feature pane must surface them.
         """
+        mode = MatchMode(mode)
         if mode is MatchMode.WILDCARD:
             return self._inventory.features
         return self.active_features
@@ -591,6 +614,7 @@ class FeatureEngine:
         toggle threads ``mode=MatchMode.WILDCARD`` from the bridge
         through to here.
         """
+        mode = MatchMode(mode)
         for feature, value in feature_spec.items():
             self._validate_feature(feature)
             if value not in VALID_VALUES:
@@ -605,6 +629,7 @@ class FeatureEngine:
         *,
         mode: MatchMode = MatchMode.STRICT,
         max_bundles: int = 10_000,
+        max_nodes: int = _DEFAULT_MAX_BUNDLE_NODES,
     ) -> tuple[Mapping[str, str], ...]:
         """Every minimal feature bundle that characterises ``segments``.
 
@@ -639,8 +664,9 @@ class FeatureEngine:
         (searches that hit ``max_bundles``) are never cached, so the
         cache stays a pure function of ``(selection, mode)``.
         """
-        if not segments:
+        if not segments or max_bundles <= 0:
             return ()
+        mode = MatchMode(mode)
         seg_map = self._inventory.segments
         plus_segs = self.plus_segs
         minus_segs = self.minus_segs
@@ -650,13 +676,14 @@ class FeatureEngine:
                 raise KeyError(f"Segment '{seg}' not in inventory")
         selected: frozenset[str] = frozenset(segments)
         cache_key = (selected, mode)
-        cached = self._bundle_cache.get(cache_key)
+        cached = self._bundle_cache_get(cache_key)
         if cached is not None:
             return cached
         outside_set = all_segments - selected
         if not outside_set:
-            self._bundle_cache[cache_key] = (_EMPTY_BUNDLE,)
-            return self._bundle_cache[cache_key]
+            universal = (_EMPTY_BUNDLE,)
+            self._bundle_cache_put(cache_key, universal)
+            return universal
 
         # Candidate generation diverges by mode but the rest of the
         # hitting-set algorithm is identical. ``candidate_pairs`` is
@@ -697,8 +724,8 @@ class FeatureEngine:
             # contains the selection, and the universal class is
             # ``S`` only when outside is empty (handled above). So
             # this branch means "not a natural class under ``mode``".
-            self._bundle_cache[cache_key] = ()
-            return self._bundle_cache[cache_key]
+            self._bundle_cache_put(cache_key, ())
+            return ()
 
         # Preserve the historical iteration order of ``outside`` so
         # the heavy-hitter sort below is deterministic.
@@ -722,8 +749,8 @@ class FeatureEngine:
                 # This outside segment is excluded by NO candidate
                 # under the current mode: selection cannot be a
                 # natural class.
-                self._bundle_cache[cache_key] = ()
-                return self._bundle_cache[cache_key]
+                self._bundle_cache_put(cache_key, ())
+                return ()
             raw_excluders.append(exc_idxs)
             for i in exc_idxs:
                 counts[i] += 1
@@ -766,7 +793,8 @@ class FeatureEngine:
             all_remaining[i] = all_remaining[i + 1] | (1 << i)
 
         results: list[dict[str, str]] = []
-        best_size: int | None = None
+        nodes_visited = 0
+        budget_exceeded = False
 
         def _bits_to_bundle(bits: int) -> dict[str, str]:
             return {
@@ -775,59 +803,8 @@ class FeatureEngine:
                 if bits & (1 << i)
             }
 
-        # ``uncovered`` threads the still-unsatisfied excluder masks
-        # down the recursion, and ``allowed_bits`` clears sibling
-        # polarity bits whenever a feature is picked so contradictory
-        # bundles are never explored.
-        def backtrack(
-            idx: int,
-            depth: int,
-            chosen_bits: int,
-            uncovered: list[int],
-            allowed_bits: int,
-        ) -> bool:
-            nonlocal best_size
-            if not uncovered:
-                bundle = _bits_to_bundle(chosen_bits)
-                if best_size is None or depth < best_size:
-                    best_size = depth
-                    results.clear()
-                    results.append(bundle)
-                elif depth == best_size:
-                    results.append(bundle)
-                return len(results) < max_bundles
-            if best_size is not None and depth >= best_size:
-                return True
-            if idx >= n:
-                return True
-            # ``uncovered`` masks are disjoint from ``chosen_bits``
-            # by construction, so feasibility only needs remaining
-            # non-conflicting candidate bits.
-            remaining_bits = all_remaining[idx] & allowed_bits
-            for eb in uncovered:
-                if not (eb & remaining_bits):
-                    return True
-            bit = 1 << idx
-            if allowed_bits & bit:
-                still = [eb for eb in uncovered if not (eb & bit)]
-                if not backtrack(
-                    idx + 1,
-                    depth + 1,
-                    chosen_bits | bit,
-                    still,
-                    allowed_bits & ~conflict_mask[idx],
-                ):
-                    return False
-            remaining_without = all_remaining[idx + 1] & allowed_bits
-            for eb in uncovered:
-                if not (eb & remaining_without):
-                    return True
-            return backtrack(
-                idx + 1, depth, chosen_bits, uncovered, allowed_bits
-            )
-
         # Exact unit propagation on singleton excluders before
-        # backtracking: any constraint covered by only one allowed
+        # searching: any constraint covered by only one allowed
         # candidate MUST be picked in every valid bundle, which bans
         # its opposite-polarity sibling. Detects unsatisfiable contour
         # pairs (e.g. outside 'e̞' needing +High and outside 'i' needing
@@ -843,7 +820,7 @@ class FeatureEngine:
                     continue
                 opts = eb & allowed_start
                 if not opts:
-                    self._bundle_cache[cache_key] = ()
+                    self._bundle_cache_put(cache_key, ())
                     return ()
                 if not (opts & (opts - 1)):
                     new_forced |= opts
@@ -857,29 +834,85 @@ class FeatureEngine:
             while rem:
                 lsb = rem & -rem
                 if lsb & ~allowed_start:
-                    self._bundle_cache[cache_key] = ()
+                    self._bundle_cache_put(cache_key, ())
                     return ()
                 bits_to_ban |= conflict_mask[lsb.bit_length() - 1]
                 rem ^= lsb
             if (forced_bits | new_forced) & bits_to_ban:
-                self._bundle_cache[cache_key] = ()
+                self._bundle_cache_put(cache_key, ())
                 return ()
             forced_bits |= new_forced
             allowed_start &= ~bits_to_ban
 
-        backtrack(
-            0,
-            forced_bits.bit_count(),
-            forced_bits,
-            pending,
-            allowed_start & ~forced_bits,
-        )
+        # Iterative deepening by exact bundle size guarantees every
+        # returned bundle is truly minimum-size even when ``max_bundles``
+        # or ``max_nodes`` stops the search early: strictly smaller
+        # depths are exhausted before a larger depth is explored.
+        def search_at_depth(
+            idx: int,
+            remaining_picks: int,
+            chosen_bits: int,
+            uncovered: list[int],
+            allowed_bits: int,
+        ) -> bool:
+            nonlocal nodes_visited, budget_exceeded
+            nodes_visited += 1
+            if nodes_visited > max_nodes:
+                budget_exceeded = True
+                return False
+            if not uncovered:
+                if remaining_picks == 0:
+                    results.append(_bits_to_bundle(chosen_bits))
+                    return len(results) < max_bundles
+                return True
+            if remaining_picks == 0 or idx >= n:
+                return True
+            remaining_bits = all_remaining[idx] & allowed_bits
+            if remaining_bits.bit_count() < remaining_picks:
+                return True
+            for eb in uncovered:
+                if not (eb & remaining_bits):
+                    return True
+            bit = 1 << idx
+            if allowed_bits & bit:
+                still = [eb for eb in uncovered if not (eb & bit)]
+                if not search_at_depth(
+                    idx + 1,
+                    remaining_picks - 1,
+                    chosen_bits | bit,
+                    still,
+                    allowed_bits & ~conflict_mask[idx],
+                ):
+                    return False
+            remaining_without = all_remaining[idx + 1] & allowed_bits
+            if remaining_without.bit_count() < remaining_picks:
+                return True
+            for eb in uncovered:
+                if not (eb & remaining_without):
+                    return True
+            return search_at_depth(
+                idx + 1,
+                remaining_picks,
+                chosen_bits,
+                uncovered,
+                allowed_bits,
+            )
+
+        if not pending:
+            results.append(_bits_to_bundle(forced_bits))
+        else:
+            available = allowed_start & ~forced_bits
+            max_extra = available.bit_count()
+            for extra in range(1, max_extra + 1):
+                search_at_depth(0, extra, forced_bits, pending, available)
+                if results or budget_exceeded:
+                    break
         frozen = tuple(MappingProxyType(b) for b in results)
-        # Only memoize complete searches. A capped search returns a
-        # truncated tuple; caching it would poison later calls made
-        # with a higher (or default) ``max_bundles``.
-        if len(results) < max_bundles:
-            self._bundle_cache[cache_key] = frozen
+        # Only memoize complete searches. A capped search (``max_bundles``
+        # or ``max_nodes``) may be truncated; caching it would poison
+        # later calls made with a higher budget.
+        if not budget_exceeded and len(results) < max_bundles:
+            self._bundle_cache_put(cache_key, frozen)
         return frozen
 
     def compute_natural_class(
@@ -901,6 +934,7 @@ class FeatureEngine:
         The mapping (when not ``None``) is read-only, a view into
         the per-engine bundle cache.
         """
+        mode = MatchMode(mode)
         bundles = self.find_all_minimal_bundles(segments, mode=mode)
         return bundles[0] if bundles else None
 
@@ -1144,6 +1178,7 @@ class FeatureEngine:
         wildcard completion is always a subset of the strict
         completion because wildcard's candidate set is wider.
         """
+        mode = MatchMode(mode)
         if not segments:
             return NaturalClassCompletion(
                 status="already_natural_class",
@@ -1188,7 +1223,21 @@ class FeatureEngine:
                 elif has_m and not has_p:
                     smallest_class -= plus_excl[feat]
         else:
+            # Drop dual-polarity features (where every selected segment
+            # contours and satisfies both +f and -f) so the completion
+            # is always a valid single-valued strict natural class,
+            # mirroring the wildcard forced-only logic above.
+            single_polarity: dict[str, str] = {}
+            dual: set[str] = set()
             for feat, val in self._strict_candidate_constraints(selected):
+                if feat in dual:
+                    continue
+                if feat in single_polarity:
+                    del single_polarity[feat]
+                    dual.add(feat)
+                else:
+                    single_polarity[feat] = val
+            for feat, val in single_polarity.items():
                 if val == "+":
                     smallest_class &= plus_segs[feat]
                 else:
@@ -1229,6 +1278,7 @@ class FeatureEngine:
         The bundle tuple is a read-only view into the per-engine
         cache; callers may iterate but must not mutate.
         """
+        mode = MatchMode(mode)
         bundles = self.find_all_minimal_bundles(segments, mode=mode)
         return bool(bundles), bundles
 
@@ -1256,6 +1306,8 @@ class FeatureEngine:
         the inner Python overhead dominated.
         """
         self._validate_segment(segment)
+        if n <= 0:
+            return []
         target = self._seg_value_tuples[segment]
         tuples = self._seg_value_tuples
         distances: list[tuple[str, int]] = []
@@ -1291,7 +1343,7 @@ class FeatureEngine:
             "name": str(name),
             "segment_count": len(self.segments),
             "feature_count": len(self.features),
-            "contrastive_features": len(self.get_contrastive_features()),
+            "contrastive_features": len(self.contrastive_features),
         }
         if len(self.segments) > 1:
             tuples = list(self._seg_value_tuples.values())

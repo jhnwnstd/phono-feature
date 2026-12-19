@@ -26,8 +26,6 @@ from phonology_shared.presentation.mode_logic import (
 from phonology_shared.presentation.palette import C
 
 if TYPE_CHECKING:
-    from PyQt6.QtWidgets import QWidget
-
     from phonology_features.gui.main_window import MainWindow
 
 
@@ -139,30 +137,15 @@ class ModeController:
     # ------------------------------------------------------------------
     # Phase implementations
     # ------------------------------------------------------------------
-    @staticmethod
-    def panel_chrome_qss(object_name: str) -> str:
-        """Stylesheet baked once at panel creation with both active and
-        inactive rules. ``apply_panel_chrome`` toggles the ``active``
-        property instead of replacing the sheet; Qt then only re-polishes
-        the panel widget, not every descendant.
-        """
-        return (
-            f"QFrame#{object_name} {{ background: {C['bg']}; border: none; }}"
-            f'QFrame#{object_name}[active="true"] {{'
-            f" background: {C['panel']};"
-            f" border: 1.5px solid {C['accent']};"
-            f" }}"
-        )
-
     def apply_panel_chrome(self) -> None:
-        """Reflect the active mode on the chrome. Panel highlight uses
-        a Qt property + ``style().polish()`` so the active border swap
-        re-styles the panel only, not its 140+ descendants. Title
-        labels are tiny so a direct setStyleSheet on them is fine.
+        """Reflect the active mode on the chrome. Panel frames paint
+        themselves from the live palette, so toggling ``active`` only
+        queues a single frame repaint with no descendant re-polish.
+        Title labels are tiny so a direct setStyleSheet on them is fine.
         """
         is_s2f = self.mode == Mode.SEG_TO_FEAT
-        self._polish_active(self._w.seg_panel, is_s2f)
-        self._polish_active(self._w.feat_panel, not is_s2f)
+        self._w.seg_panel.set_active(is_s2f)
+        self._w.feat_panel.set_active(not is_s2f)
         self._w._seg_title.setStyleSheet(
             f"color: {C['text'] if is_s2f else C['text_dim']};"
             " letter-spacing: 1.5px;"
@@ -173,20 +156,6 @@ class ModeController:
         )
         self._w.seg_grid_widget.set_headers_active(is_s2f)
         self._w.vowel_chart_widget.set_headers_active(is_s2f)
-
-    @staticmethod
-    def _polish_active(widget: QWidget, active: bool) -> None:
-        """Flip the ``active`` Qt property and re-polish so the
-        property-selector rule takes effect. Cheaper than setStyleSheet
-        because polish doesn't cascade.
-        """
-        if widget.property("active") == active:
-            return
-        widget.setProperty("active", active)
-        style = widget.style()
-        if style is not None:
-            style.unpolish(widget)
-            style.polish(widget)
 
     def apply_row_interactivity(self) -> None:
         """Set each FeatureRow's interactivity to match the active mode."""

@@ -164,7 +164,6 @@ function _adoptInventoryState(info) {
     state.seg_groups = info.groups;
     state.seg_vowel_chart = info.vowel_chart;
     state.seg_vocoids = info.vocoids || [];
-    state.last_suggested = [];
     clearUndoSnapshot();
     renderSegmentsWithVisibility();
     _adoptFeaturePaneState(info);

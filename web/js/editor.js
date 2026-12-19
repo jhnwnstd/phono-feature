@@ -479,15 +479,18 @@ function renderEditorGrid() {
 /** Probe the rendered scrollbar width once. Returns 0 on platforms
  *  that use overlay scrollbars (macOS default, headless Chromium),
  *  positive pixel value on classic-scrollbar platforms. */
+let _cachedScrollbarWidth = null;
+
 function _measureScrollbarWidth() {
+    if (_cachedScrollbarWidth !== null) return _cachedScrollbarWidth;
     const probe = document.createElement("div");
     probe.style.cssText =
         "position:absolute;top:-9999px;left:-9999px;width:100px;"
         + "height:100px;overflow:scroll;visibility:hidden";
     document.body.appendChild(probe);
-    const w = probe.offsetWidth - probe.clientWidth;
+    _cachedScrollbarWidth = probe.offsetWidth - probe.clientWidth;
     probe.remove();
-    return w;
+    return _cachedScrollbarWidth;
 }
 
 // Editor-grid sizing: cached arithmetic, not per-render reflow.
@@ -1338,25 +1341,32 @@ function startSegmentRename(th, c) {
 }
 
 function commitSegmentRename(c, oldName, proposed) {
-    // No change, empty, or a duplicate of another segment: restore the
-    // header text and leave the model (and undo stack) untouched.
-    const duplicate = editorState.segments.some(
-        (s, i) => i !== c && s === proposed,
-    );
-    if (proposed === "" || proposed === oldName || duplicate) {
+    // No change or empty: restore the header text and leave the model
+    // (and undo stack) untouched.
+    if (proposed === "" || proposed === oldName) {
         renderEditorGrid();
-        if (duplicate) {
-            setEditorStatus(
-                `Segment '${proposed}' already exists; rename cancelled.`,
-            );
-        }
         return;
     }
-    editorState.segments[c] = proposed;
+    const others = editorState.segments.filter((_, i) => i !== c);
+    let canonical;
+    try {
+        canonical = callBridge("validate_segment_label", proposed, others);
+    } catch (e) {
+        renderEditorGrid();
+        setEditorStatus(
+            `Rename cancelled: ${bridgeErrorMessage(e, "invalid label")}`,
+        );
+        return;
+    }
+    if (canonical === oldName) {
+        renderEditorGrid();
+        return;
+    }
+    editorState.segments[c] = canonical;
     pushUndoEdit({
-        kind: "segRename", index: c, oldName, newName: proposed,
+        kind: "segRename", index: c, oldName, newName: canonical,
     });
-    _afterStructuralEdit(`Renamed segment '${oldName}' to '${proposed}'.`);
+    _afterStructuralEdit(`Renamed segment '${oldName}' to '${canonical}'.`);
 }
 
 /** Shared tail for the editor's structural mutators (add / remove a

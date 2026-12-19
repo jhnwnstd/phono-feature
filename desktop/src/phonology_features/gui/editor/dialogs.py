@@ -183,7 +183,10 @@ def ask_question(
     )
     box.setDefaultButton(default)
     center_on_parent(box, parent)
-    return box.exec()
+    try:
+        return box.exec()
+    finally:
+        box.deleteLater()
 
 
 def show_warning(parent: QWidget | None, title: str, text: str) -> None:
@@ -196,7 +199,10 @@ def show_warning(parent: QWidget | None, title: str, text: str) -> None:
         parent,
     )
     center_on_parent(box, parent)
-    box.exec()
+    try:
+        box.exec()
+    finally:
+        box.deleteLater()
 
 
 def prompt_text(
@@ -216,9 +222,12 @@ def prompt_text(
     if initial:
         dlg.setTextValue(initial)
     center_on_parent(dlg, parent)
-    if dlg.exec() != QDialog.DialogCode.Accepted:
-        return None
-    return dlg.textValue()
+    try:
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return None
+        return dlg.textValue()
+    finally:
+        dlg.deleteLater()
 
 
 def prompt_source(
@@ -239,9 +248,12 @@ def prompt_source(
     if initial:
         dlg.setTextValue(initial)
     center_on_parent(dlg, parent)
-    if dlg.exec() != QDialog.DialogCode.Accepted:
-        return None
-    return dlg.textValue()
+    try:
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return None
+        return dlg.textValue()
+    finally:
+        dlg.deleteLater()
 
 
 class InputDialog(QDialog):

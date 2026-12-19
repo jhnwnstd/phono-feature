@@ -48,6 +48,7 @@ from phonology_shared.data.inventory import (
     VALID_VALUES,
     FeatureValue,
     ValidationError,
+    ValidationIssue,
     _canonicalize_name,
     _disallowed_format_chars,
     _ipa_confusable_notes,
@@ -63,6 +64,7 @@ from phonology_shared.data.limits import (
     MAX_FEATURES,
     MAX_NAME_LENGTH,
     MAX_SEGMENTS,
+    MAX_SEQUENCE_LEN,
 )
 
 if TYPE_CHECKING:
@@ -674,6 +676,10 @@ def _fold_onto_declared(
     raw: Mapping[str, Any],
     declared_by_canonical: Mapping[str, str],
     transform: Callable[[Any], Any],
+    *,
+    channel: str = "",
+    collision_code: str = _IssueCodes.BUNDLE_FEATURE_KEY_COLLISION,
+    source: str | None = None,
 ) -> dict[str, dict[str, Any]]:
     """Fold each per-segment bundle's segment label onto the canonical
     segment key and its feature keys onto the declared canonical names,
@@ -683,25 +689,49 @@ def _fold_onto_declared(
     contour-metadata channels cannot drift apart.
 
     Canonical segment-key collisions are rejected earlier in
-    :py:func:`_walk_channel`, so this write never silently overwrites
-    an entry."""
+    :py:func:`_walk_channel`; canonical/alias feature-key collisions
+    within a bundle raise :py:class:`ValidationError` instead of
+    silently overwriting an earlier key."""
     folded: dict[str, dict[str, Any]] = {}
+    prefix = f"{source}: " if source else ""
     for seg, bundle in raw.items():
         if not isinstance(bundle, Mapping):
             continue
         canonical_seg = (
             canonicalize_segment_label(seg) if isinstance(seg, str) else seg
         )
-        declared_bundle: dict[str, Any] = {
-            declared: transform(value)
-            for raw_key, value in bundle.items()
-            if (
-                declared := declared_by_canonical.get(
-                    normalize_feature_key(raw_key)
-                )
+        declared_bundle: dict[str, Any] = {}
+        origin_by_declared: dict[str, str] = {}
+        for raw_key, value in bundle.items():
+            if not isinstance(raw_key, str):
+                continue
+            declared = declared_by_canonical.get(
+                normalize_feature_key(raw_key)
             )
-            is not None
-        }
+            if declared is None:
+                continue
+            prior = origin_by_declared.get(declared)
+            if prior is not None:
+                label = f"{channel}[{seg!r}]" if channel else repr(seg)
+                path: tuple[str | int, ...] = (
+                    ("metadata", channel, str(seg), raw_key)
+                    if channel
+                    else (str(seg), raw_key)
+                )
+                msg = (
+                    f"{prefix}{label}: feature keys {prior!r} and "
+                    f"{raw_key!r} resolve to the same declared feature "
+                    f"({declared!r}); rename or remove one"
+                )
+                raise ValidationError(
+                    (
+                        ValidationIssue(
+                            code=collision_code, path=path, message=msg
+                        ),
+                    )
+                )
+            origin_by_declared[declared] = raw_key
+            declared_bundle[declared] = transform(value)
         if declared_bundle:
             folded[canonical_seg] = declared_bundle
     return folded
@@ -859,6 +889,14 @@ def _validate_sequence_channel(
                     f"(omit the feature to say nothing about it)",
                 )
                 continue
+            if len(seq) > MAX_SEQUENCE_LEN:
+                ctx.error(
+                    _IssueCodes.SEQUENCE_OVER_CAP,
+                    path,
+                    f"segment_sequences[{seg!r}][{feat!r}] has {len(seq)} "
+                    f"entries; hard cap is {MAX_SEQUENCE_LEN}",
+                )
+                continue
             # Check ``isinstance(v, str)`` before membership testing so
             # unhashable elements (nested lists/dicts) become a clean
             # ValidationError instead of a TypeError.
@@ -913,6 +951,8 @@ def _assemble_inventory(
     raw_inv: _RawInventory,
     feature_table: _FeatureTable,
     segments_view: Mapping[str, Mapping[str, FeatureValue]],
+    *,
+    source: str | None = None,
 ) -> Inventory:
     """Final phase: collect metadata, canonicalise the inventory
     name, gather advisories, return the immutable
@@ -961,13 +1001,21 @@ def _assemble_inventory(
         }
     if isinstance(secondary, Mapping):
         metadata["segment_secondary"] = _fold_onto_declared(
-            secondary, declared_by_canonical, lambda v: v
+            secondary,
+            declared_by_canonical,
+            lambda v: v,
+            channel="segment_secondary",
+            collision_code=_IssueCodes.SECONDARY_FEATURE_COLLISION,
+            source=source,
         )
     if isinstance(sequences, Mapping):
         metadata["segment_sequences"] = _fold_onto_declared(
             sequences,
             declared_by_canonical,
             lambda seq: tuple(str(v) for v in seq),
+            channel="segment_sequences",
+            collision_code=_IssueCodes.SEQUENCE_FEATURE_COLLISION,
+            source=source,
         )
 
     # Inventory name is a display label, not a key, so policy is
@@ -1046,4 +1094,6 @@ def run_parse(
     if ctx.has_errors:
         raise ValidationError(tuple(ctx.issues))
 
-    return _assemble_inventory(cls, raw_inv, feature_table, segments_view)
+    return _assemble_inventory(
+        cls, raw_inv, feature_table, segments_view, source=source
+    )

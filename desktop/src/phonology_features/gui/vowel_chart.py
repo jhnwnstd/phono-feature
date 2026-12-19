@@ -563,6 +563,7 @@ class VowelChartWidget(QWidget):
             # flat/borderless. (Corner radius is uniform across all seg
             # buttons now, so there is nothing else to reset.)
             btn.set_in_capsule(False)
+            btn.setToolTip("")
             btn.setParent(None)
         self._buttons.clear()
         if self._title_label is not None:

@@ -105,8 +105,7 @@ def test_inventory_swap_preserves_vsplit_sizes(
     """
     qapp.processEvents()
     # Pretend the user has interacted (or settings restored), so
-    # ``has_saved_splitter`` is True and we go through
-    # ``reflow_top_pane_only`` instead of ``apply_splitter_sizes``.
+    # ``has_saved_splitter`` is True and we skip ``apply_splitter_sizes``.
     window._geom.has_saved_splitter = True
     sizes_before = list(window._vsplit.sizes())
     _load(window, "spanish_features.json")

@@ -18,7 +18,6 @@ from PyQt6.QtWidgets import QApplication, QLabel, QPushButton, QToolTip
 
 from phonology_features._logging import get_logger
 from phonology_features._settings import SettingsKey, write_setting
-from phonology_features.gui.controllers.mode import ModeController
 from phonology_features.gui.style_utils import (
     apply_app_palette,
     apply_tooltip_palette,
@@ -263,14 +262,10 @@ class ThemeController:
             for row in m._feat_rows.values():
                 row.apply_theme()
             self._restyle_chrome()
-            # Refresh panel-chrome QSS rules then re-polish so the
-            # active-mode border picks up the new accent color.
-            for panel in (m.seg_panel, m.feat_panel):
-                set_css(
-                    panel,
-                    ModeController.panel_chrome_qss(panel.objectName()),
-                )
-                panel.setProperty("active", None)
+            # Panel frames paint themselves from C; trigger repaint
+            # without cascading a QSS re-polish through descendants.
+            m.seg_panel.update()
+            m.feat_panel.update()
             m._mode_ctrl.apply_panel_chrome()
             m._mode_ctrl.refresh_analysis()
 
@@ -293,7 +288,6 @@ class ThemeController:
         # mode would leave file-dialog text black on a dark background.
         apply_app_palette()
         m = self._main
-        set_css(m, f"background-color: {C['bg']};")
         self._restyle_toolbar()
         self._repaint_splitter_handles()
         self._restyle_panel_chrome_widgets()

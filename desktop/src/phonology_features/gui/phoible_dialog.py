@@ -43,12 +43,14 @@ from PyQt6.QtWidgets import (
     QLineEdit,
     QListWidget,
     QListWidgetItem,
+    QMessageBox,
     QPushButton,
     QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
 
+from phonology_features._logging import get_logger
 from phonology_features.gui.style_utils import set_css
 from phonology_shared.data.inventory import Inventory, ValidationError
 from phonology_shared.editor.inventory_providers import (
@@ -63,6 +65,8 @@ from phonology_shared.editor.phoible_provider import (
     materialize_phoible_inventory,
 )
 from phonology_shared.presentation.palette import C
+
+_log = get_logger(__name__)
 
 # Role for stashing the inventory id on a source-card QListWidgetItem;
 # ``Qt.ItemDataRole.UserRole`` is the canonical user-data slot Qt
@@ -410,18 +414,25 @@ class PhoibleDialog(QDialog):
             key_event = cast(QKeyEvent, event)
             key = key_event.key()
             if key in (Qt.Key.Key_Down, Qt.Key.Key_Up):
-                if self._results.count() == 0:
+                count = self._results.count()
+                if count == 0:
                     return False
-                row = self._results.currentRow()
-                if key == Qt.Key.Key_Down:
-                    row = min(row + 1, self._results.count() - 1)
-                else:
-                    row = max(row - 1, 0)
-                self._results.setCurrentRow(row)
+                step = 1 if key == Qt.Key.Key_Down else -1
+                row = self._results.currentRow() + step
+                while 0 <= row < count:
+                    candidate = self._results.item(row)
+                    if candidate is not None and bool(
+                        candidate.flags() & Qt.ItemFlag.ItemIsEnabled
+                    ):
+                        self._results.setCurrentRow(row)
+                        break
+                    row += step
                 return True
             if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
                 item = self._results.currentItem()
-                if item is not None:
+                if item is not None and bool(
+                    item.flags() & Qt.ItemFlag.ItemIsEnabled
+                ):
                     self._on_language_activated(item)
                     return True
         return super().eventFilter(obj, event)
@@ -440,6 +451,8 @@ class PhoibleDialog(QDialog):
         self._load_btn.setEnabled(False)
 
     def _on_language_activated(self, item: QListWidgetItem) -> None:
+        if not bool(item.flags() & Qt.ItemFlag.ItemIsEnabled):
+            return
         language = item.text()
         inventories = self._provider.list_inventories(language)
         self._clear_sources()
@@ -568,13 +581,29 @@ class PhoibleDialog(QDialog):
             self.chosen_inventory = materialize_phoible_inventory(
                 self._provider, self._selected_inventory_id
             )
-        except (KeyError, ValidationError):
+        except (KeyError, ValidationError) as exc:
             # ``KeyError`` should not happen since the source list came
             # straight from the provider; ``ValidationError`` can surface
             # if a refreshed snapshot ever yields an inventory that fails
             # ``Inventory.parse`` or the class-cap guard. Either way,
             # leaving the dialog open with no selection beats an
             # unhandled exception trace out of the click slot.
+            _log.warning(
+                "failed to materialize PHOIBLE inventory %s: %s",
+                self._selected_inventory_id,
+                exc,
+            )
             self.chosen_inventory = None
+            box = QMessageBox(
+                QMessageBox.Icon.Warning,
+                "Could not load inventory",
+                f"Could not load the selected PHOIBLE inventory:\n\n{exc}",
+                QMessageBox.StandardButton.Ok,
+                self,
+            )
+            try:
+                box.exec()
+            finally:
+                box.deleteLater()
             return
         self.accept()

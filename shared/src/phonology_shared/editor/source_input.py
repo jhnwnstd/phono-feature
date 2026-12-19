@@ -23,6 +23,10 @@ from __future__ import annotations
 
 import re
 
+# Cap BibTeX parsing input length so pathologically large pastes
+# fall back verbatim instead of burning regex time.
+_MAX_BIBTEX_LENGTH = 50_000
+
 # An entry opens with ``@type{`` (optionally spaced). This is the only
 # signal that the input is BibTeX rather than a plain citation; anything
 # else is returned verbatim so URLs / DOIs / hand-typed citations are
@@ -31,8 +35,10 @@ _BIB_ENTRY_RE = re.compile(r"^\s*@\s*\w+\s*\{", re.IGNORECASE)
 
 # ``field = {value}`` | ``"value"`` | ``bare`` . The brace branch allows
 # one level of nesting (common in titles, e.g. ``{The {ATR} contrast}``).
+# Anchor the start with ``(?<!\w)`` so long identifier-like runs without
+# ``=`` fail in O(1) per word instead of backtracking quadratically.
 _BIB_FIELD_RE = re.compile(
-    r"(\w+)\s*=\s*"
+    r"(?<!\w)(\w+)\s*=\s*"
     r"(?:\{([^{}]*(?:\{[^{}]*\}[^{}]*)*)\}|\"([^\"]*)\"|([^,\n}]+))"
 )
 
@@ -77,7 +83,11 @@ def normalize_source_input(text: str | None) -> str:
     if not text:
         return ""
     stripped = text.strip()
-    if not stripped or not _BIB_ENTRY_RE.match(stripped):
+    if (
+        not stripped
+        or len(stripped) > _MAX_BIBTEX_LENGTH
+        or not _BIB_ENTRY_RE.match(stripped)
+    ):
         return stripped
 
     fields = _bib_fields(stripped)

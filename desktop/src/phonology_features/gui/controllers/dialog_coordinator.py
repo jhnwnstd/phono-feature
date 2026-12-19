@@ -53,22 +53,30 @@ class DialogCoordinator:
         dlg.setAcceptMode(QFileDialog.AcceptMode.AcceptOpen)
         dlg.setFileMode(QFileDialog.FileMode.ExistingFile)
         center_on_parent(dlg, self._w)
-        if not dlg.exec():
-            return
-        path = dlg.selectedFiles()[0] if dlg.selectedFiles() else ""
+        try:
+            if not dlg.exec():
+                return
+            path = dlg.selectedFiles()[0] if dlg.selectedFiles() else ""
+        finally:
+            dlg.deleteLater()
         if not path:
             return
         combo = self._w.inventory_combo
+        prev_idx = combo.currentIndex()
         idx = combo.findData(path)
+        if idx >= 0:
+            combo.setCurrentIndex(idx)
+        if not self._w._load_path(path):
+            if idx >= 0:
+                combo.setCurrentIndex(prev_idx)
+            return
         if idx < 0:
             pretty = inventory_display_label(
                 fname=os.path.basename(path),
                 metadata_name=_read_metadata_name(path),
             )
             combo.addItem(pretty, userData=path)
-            idx = combo.count() - 1
-        combo.setCurrentIndex(idx)
-        self._w._load_path(path)
+            combo.setCurrentIndex(combo.count() - 1)
 
     def open_phoible_picker(self) -> None:
         """Open the PHOIBLE inventory picker and adopt the chosen
@@ -92,12 +100,31 @@ class DialogCoordinator:
                 "``python web/scripts/bake_phoible.py`` to enable."
             )
             return
-        if not dialog.exec():
-            return
-        inventory = dialog.chosen_inventory
+        try:
+            if not dialog.exec():
+                return
+            inventory = dialog.chosen_inventory
+        finally:
+            dialog.deleteLater()
         if inventory is None:
             return
         self._w._adopt_phoible_inventory(inventory)
+
+    def _detach_editor(self) -> None:
+        """Disconnect signals, schedule deletion, and forget the cached
+        Editor reference."""
+        if self._editor is None:
+            return
+        for signal, slot in (
+            (self._editor._save_finished, self._on_editor_save_finished),
+            (self._editor.destroyed, self._on_editor_destroyed),
+        ):
+            try:
+                signal.disconnect(slot)
+            except (TypeError, RuntimeError):
+                pass
+        self._editor.deleteLater()
+        self._editor = None
 
     def open_editor(self) -> None:
         """Open (or raise) the Editor window. Edits the current inventory
@@ -118,17 +145,7 @@ class DialogCoordinator:
         # could fire _on_editor_save_finished after the new editor is
         # wired to the same slot, and the old editor's eventual
         # ``destroyed`` would null out the reference to the new one.
-        if self._editor is not None:
-            for signal, slot in (
-                (self._editor._save_finished, self._on_editor_save_finished),
-                (self._editor.destroyed, self._on_editor_destroyed),
-            ):
-                try:
-                    signal.disconnect(slot)
-                except (TypeError, RuntimeError):
-                    pass
-            self._editor.deleteLater()
-            self._editor = None
+        self._detach_editor()
 
         from phonology_features.gui.editor import InventoryEditor
 
@@ -181,9 +198,7 @@ class DialogCoordinator:
         toggle, whose palette-dependent chrome the Editor does not
         rebuild; modality means it is never open at that point, so this
         never destroys an in-use window."""
-        if self._editor is not None:
-            self._editor.deleteLater()
-            self._editor = None
+        self._detach_editor()
 
     def try_close_editor(self) -> bool:
         """Let a visible Editor prompt for unsaved changes on app close.

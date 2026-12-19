@@ -209,7 +209,7 @@ def _optimal_contiguous_partition(
     prefix = [0] * (k + 1)
     for idx, h in enumerate(heights):
         prefix[idx + 1] = prefix[idx] + h
-    inf = 10**12
+    inf = sum(heights) + 1
     dp: list[list[tuple[int, int]]] = [
         [(inf, -1)] * (k + 1) for _ in range(n_cols + 1)
     ]
@@ -766,8 +766,9 @@ def scaled_handle_w(dpr: float) -> int:
     same physical size regardless of OS scaling. Clamped to a floor
     of 4 px so a misreported sub-1.0 DPR never shrinks the handle.
     """
-    effective = max(1.0, dpr)
-    return max(4, round(4 * effective))
+    if not math.isfinite(dpr) or dpr <= 1.0:
+        return 4
+    return max(4, round(4 * dpr))
 
 
 def distribute_pane_widths(

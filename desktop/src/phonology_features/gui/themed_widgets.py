@@ -21,7 +21,7 @@ import html
 from collections.abc import Mapping
 from typing import Any
 
-from PyQt6.QtCore import QEvent, QRectF, Qt, QTimer
+from PyQt6.QtCore import QEvent, QRectF, Qt, QTimer, QUrl
 from PyQt6.QtGui import (
     QColor,
     QEnterEvent,
@@ -137,11 +137,17 @@ class _BrandedStatusBar(QStatusBar):
     message and brand stay visible.
     """
 
-    _FONT = QFont("Noto Sans", 9)
+    _FONT: QFont | None = None
     # 22 px matches the toolbar baseline, sized so italic ascenders
     # and descenders don't push the bar taller than non-italic text
     # would.
     _BAR_HEIGHT = 22
+
+    @classmethod
+    def _font(cls) -> QFont:
+        if cls._FONT is None:
+            cls._FONT = QFont("Noto Sans", 9)
+        return cls._FONT
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -166,8 +172,9 @@ class _BrandedStatusBar(QStatusBar):
         self._revert_timer = QTimer(self)
         self._revert_timer.setSingleShot(True)
         self._revert_timer.timeout.connect(self._revert_to_summary)
+        font = self._font()
         self._message_label = QLabel("", self)
-        self._message_label.setFont(self._FONT)
+        self._message_label.setFont(font)
         self._message_label.setAlignment(
             Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
         )
@@ -187,7 +194,7 @@ class _BrandedStatusBar(QStatusBar):
         # citation (opens a window with the text); an inventory without
         # a source clears it.
         self._source_link = QLabel("", self)
-        self._source_link.setFont(self._FONT)
+        self._source_link.setFont(font)
         self._source_link.setTextFormat(Qt.TextFormat.RichText)
         self._source_link.setOpenExternalLinks(True)
         self._source_link.setAlignment(
@@ -208,7 +215,7 @@ class _BrandedStatusBar(QStatusBar):
             QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred
         )
         self._brand = QLabel("Language Doodad", self)
-        self._brand.setFont(self._FONT)
+        self._brand.setFont(font)
         self._brand.setAlignment(
             Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
         )
@@ -246,16 +253,25 @@ class _BrandedStatusBar(QStatusBar):
         )
         self._source = link
         if link.kind in ("url", "doi"):
-            # ``href`` is a resolvable URL; escape it for the attribute.
-            self._source_link.setOpenExternalLinks(True)
-            href = html.escape(link.href, quote=True)
-            self._source_link.setText(f'<a href="{href}">{link.label}</a>')
-            self._source_link.show()
+            # Only permit http/https external links; escape both href
+            # and label before handing markup to rich-text QLabel.
+            scheme = QUrl(link.href).scheme().lower()
+            if scheme not in ("http", "https"):
+                self._source_link.setOpenExternalLinks(False)
+                self._source_link.clear()
+                self._source_link.hide()
+            else:
+                self._source_link.setOpenExternalLinks(True)
+                href = html.escape(link.href, quote=True)
+                label = html.escape(link.label)
+                self._source_link.setText(f'<a href="{href}">{label}</a>')
+                self._source_link.show()
         elif link.kind == "citation":
             # No resolvable target: intercept the click (handled in
             # ``_on_source_activated``) rather than open the dummy href.
             self._source_link.setOpenExternalLinks(False)
-            self._source_link.setText(f'<a href="#cite">{link.label}</a>')
+            label = html.escape(link.label)
+            self._source_link.setText(f'<a href="#cite">{label}</a>')
             self._source_link.show()
         else:
             self._source_link.clear()
@@ -462,3 +478,38 @@ class _ThemedCard(QFrame):
         # Inset by 0.5 so the 1 px border falls inside the widget rect.
         rect = QRectF(0.5, 0.5, self.width() - 1.0, self.height() - 1.0)
         painter.drawRoundedRect(rect, 7, 7)
+
+
+class _ThemedPanel(QFrame):
+    """Top-pane container (seg_panel / feat_panel) that paints its own
+    background and active-mode border from the live palette.
+
+    Avoids the prior QFrame property-selector stylesheet, which forced
+    a descendant polish cascade on every theme toggle (~73 ms on
+    Hayes). Painting from ``C`` queues only a single frame repaint.
+    """
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._active: bool = False
+        self.setProperty("active", False)
+
+    def set_active(self, active: bool) -> None:
+        if self._active == active:
+            return
+        self._active = active
+        self.setProperty("active", active)
+        self.update()
+
+    def paintEvent(self, event: QPaintEvent | None) -> None:
+        painter = QPainter(self)
+        bg = QColor(C["panel"] if self._active else C["bg"])
+        painter.fillRect(self.rect(), bg)
+        if self._active:
+            pen = QPen(QColor(C["accent"]))
+            pen.setWidthF(1.5)
+            pen.setJoinStyle(Qt.PenJoinStyle.MiterJoin)
+            painter.setPen(pen)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            rect = QRectF(0.75, 0.75, self.width() - 1.5, self.height() - 1.5)
+            painter.drawRect(rect)

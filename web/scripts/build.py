@@ -45,8 +45,10 @@ import shutil
 import subprocess
 import sys
 import zipfile
+from html import escape as html_escape
 from pathlib import Path
 from types import ModuleType
+from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 WEB_DIR = REPO_ROOT / "web"
@@ -1461,6 +1463,15 @@ def write_bootstrap() -> None:
     print(f"  bootstrap.json: {out.stat().st_size} bytes")
 
 
+def _json_for_script(obj: Any, **kwargs: Any) -> str:
+    """Serialize ``obj`` for embedding inside a ``<script>`` element.
+
+    Escapes ``<`` as ``\\u003c`` so embedded strings containing
+    ``</script>`` or ``<!--`` cannot terminate the script block.
+    """
+    return json.dumps(obj, **kwargs).replace("<", "\\u003c")
+
+
 def _hashed_name(path: Path, hash_len: int = 10) -> str:
     """``name.ext`` -> ``name.<hex>.ext``."""
     h = hashlib.sha256(path.read_bytes()).hexdigest()[:hash_len]
@@ -1681,7 +1692,7 @@ def hash_assets() -> None:
     # ``script-src 'self'`` applies without 'unsafe-inline'.
     runtime_block = (
         '<script id="asset-manifest" type="application/json">'
-        + json.dumps(runtime_map, separators=(",", ":"))
+        + _json_for_script(runtime_map, separators=(",", ":"))
         + "</script>"
     )
     # Bake the mode status-bar messages from ``mode_logic.py``
@@ -1691,7 +1702,7 @@ def hash_assets() -> None:
     status_text_payload = _build_status_text_payload()
     status_block = (
         '<script id="status-text" type="application/json">'
-        + json.dumps(
+        + _json_for_script(
             status_text_payload,
             separators=(",", ":"),
             ensure_ascii=False,
@@ -1701,7 +1712,7 @@ def hash_assets() -> None:
     # Segments-pane help-window copy (same source the desktop imports).
     help_text_block = (
         '<script id="help-text" type="application/json">'
-        + json.dumps(
+        + _json_for_script(
             _build_help_text_payload(),
             separators=(",", ":"),
             ensure_ascii=False,
@@ -1729,9 +1740,10 @@ def hash_assets() -> None:
     # Replace whatever placeholder text the source carries with the
     # canonical shared string. Uses a regex to span from the marker
     # to the closing </span>.
+    statusbar_text = html_escape(status_text_payload["no_engine"])
     html = re.sub(
         re.escape(statusbar_marker) + r"[^<]*</span>",
-        statusbar_marker + status_text_payload["no_engine"] + "</span>",
+        lambda _m: statusbar_marker + statusbar_text + "</span>",
         html,
         count=1,
     )
@@ -1743,7 +1755,12 @@ def hash_assets() -> None:
 
     def _bake(label: str, pattern: str, replacement: str) -> None:
         nonlocal html
-        new_html, n = re.subn(pattern, replacement, html, count=1)
+        escaped = html_escape(replacement, quote=True)
+
+        def _repl(m: re.Match[str]) -> str:
+            return m.group(1) + escaped + m.group(2)
+
+        new_html, n = re.subn(pattern, _repl, html, count=1)
         if n != 1:
             raise RuntimeError(
                 f"index.html bake for {label!r} matched {n} sites"
@@ -1755,12 +1772,12 @@ def hash_assets() -> None:
     _bake(
         "setup-dialog-title",
         r'(<div class="dialog-title" id="setup-dialog-title">)[^<]*(</div>)',
-        r"\1" + inv_setup.SETUP_DIALOG_TITLE + r"\2",
+        inv_setup.SETUP_DIALOG_TITLE,
     )
     _bake(
         "setup-name-placeholder",
         r'(id="setup-name-input"[^>]*?placeholder=")[^"]*(")',
-        r"\1" + inv_setup.SETUP_NAME_PLACEHOLDER + r"\2",
+        inv_setup.SETUP_NAME_PLACEHOLDER,
     )
     # Theme + colorblind toggles. Both UIs render identical wording
     # via ``mode_logic.theme_toggle_tooltip`` /
@@ -1771,29 +1788,29 @@ def hash_assets() -> None:
     _bake(
         "cb-btn-aria-label",
         r'(id="cb-btn"[^>]*?aria-label=")[^"]*(")',
-        r"\1" + status_text_payload["palette_to_colorblind"] + r"\2",
+        status_text_payload["palette_to_colorblind"],
     )
     _bake(
         "cb-btn-title",
         r'(id="cb-btn"[^>]*?title=")[^"]*(")',
-        r"\1" + status_text_payload["palette_to_colorblind"] + r"\2",
+        status_text_payload["palette_to_colorblind"],
     )
     _bake(
         "theme-btn-aria-label",
         r'(id="theme-btn"[^>]*?aria-label=")[^"]*(")',
-        r"\1" + status_text_payload["theme_to_dark"] + r"\2",
+        status_text_payload["theme_to_dark"],
     )
     _bake(
         "theme-btn-title",
         r'(id="theme-btn"[^>]*?title=")[^"]*(")',
-        r"\1" + status_text_payload["theme_to_dark"] + r"\2",
+        status_text_payload["theme_to_dark"],
     )
     # Same inline-JSON pattern as the status block. JS reads
     # ``LIMITS.max_inventory_file_bytes`` for the upload pre-check
     # so the cap matches the engine's post-check at every build.
     limits_block = (
         '<script id="limits" type="application/json">'
-        + json.dumps(_build_limits_payload(), separators=(",", ":"))
+        + _json_for_script(_build_limits_payload(), separators=(",", ":"))
         + "</script>"
     )
     # Vowel-chart visual constants the JS renderer consumes at
@@ -1813,7 +1830,7 @@ def hash_assets() -> None:
 
     chart_style_block = (
         '<script id="chart-style" type="application/json">'
-        + json.dumps(
+        + _json_for_script(
             {
                 "silhouette_corner_radius_frac": (
                     chart_style_mod.VOWEL_SILHOUETTE_CORNER_RADIUS_FRAC
@@ -1848,7 +1865,7 @@ def hash_assets() -> None:
     bootstrap_block = ""
     bootstrap_path = DIST / "bootstrap.json"
     if bootstrap_path.exists():
-        compact = json.dumps(
+        compact = _json_for_script(
             json.loads(bootstrap_path.read_text(encoding="utf-8")),
             separators=(",", ":"),
             ensure_ascii=False,

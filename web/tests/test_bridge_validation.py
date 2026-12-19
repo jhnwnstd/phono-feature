@@ -278,3 +278,52 @@ def test_analyze_features_cache_is_order_independent() -> None:
     info = bridge._analyze_features_cached.cache_info()
     assert info.hits == 1
     assert info.currsize == 1
+
+
+def test_inventory_cap_status_for_grid_rejects_ragged_cells() -> None:
+    with pytest.raises(ValidationError, match="expected 2"):
+        bridge.inventory_cap_status_for_grid(["p", "t"], ["f1", "f2"], [["+"]])
+    with pytest.raises(ValidationError, match="row 1 has 1 columns"):
+        bridge.inventory_cap_status_for_grid(
+            ["p", "t"], ["f1", "f2"], [["+", "-"], ["+"]]
+        )
+
+
+def test_commit_inventory_from_grid_rejects_ragged_cells() -> None:
+    with pytest.raises(ValidationError, match="commit_inventory_from_grid"):
+        bridge.commit_inventory_from_grid(
+            "ragged", ["f1", "f2"], ["p", "t"], [["+", "-"]]
+        )
+
+
+def test_load_inventory_json_groups_segments_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from phonology_shared.theory import feature_engine as fe_mod
+
+    orig = fe_mod.group_segments
+    calls = 0
+
+    def counting_group_segments(*args: object, **kwargs: object) -> object:
+        nonlocal calls
+        calls += 1
+        return orig(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(fe_mod, "group_segments", counting_group_segments)
+    text = Path(HAYES).read_text(encoding="utf-8-sig")
+    bridge.load_inventory_json(text, "hayes")
+    assert calls == 1
+
+
+def test_json_for_script_escapes_closing_tag() -> None:
+    import importlib.util
+
+    build_py = REPO_ROOT / "web" / "scripts" / "build.py"
+    spec = importlib.util.spec_from_file_location("web_build", build_py)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    out = mod._json_for_script({"x": "</script><!--"})
+    assert "</script>" not in out
+    assert "<" not in out
+    assert json.loads(out) == {"x": "</script><!--"}

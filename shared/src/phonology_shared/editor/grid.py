@@ -455,6 +455,8 @@ def grid_to_inventory(
 
     segments_dict: dict[str, dict[str, str]] = {}
     for c, seg in enumerate(segments):
+        if seg in segments_dict:
+            raise ValueError(f"Duplicate segment label: {seg!r}")
         feats: dict[str, str] = {}
         for r, feat in enumerate(features):
             feats[feat] = normalize_minus(cells[r][c])
@@ -613,7 +615,9 @@ def classify_selection(
       on rapid shift+drag); the JS implementation must agree with
       this function. Test cases verify the contract here.
     """
-    cells_set = set(cells)
+    cells_set = {
+        (r, c) for r, c in cells if 0 <= r < num_rows and 0 <= c < num_cols
+    }
     n = len(cells_set)
     if n == 0:
         return SelectionShape(kind=SELECTION_SHAPE_EMPTY)

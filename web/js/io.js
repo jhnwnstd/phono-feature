@@ -40,7 +40,8 @@ export function wireUploadDownload() {
             setStatus(
                 `File too large (${mb} MB > `
                 + `${MAX_INVENTORY_BYTES / (1024 * 1024)} MB). `
-                + "Inventories are usually <50 KB; check the file."
+                + "Inventories are usually <50 KB; check the file.",
+                STATUS_KIND.error,
             );
             ev.target.value = "";
             return;
@@ -255,6 +256,7 @@ export function wireSetupDialog() {
         cancelProviderRefresh();
         close();
     });
+    dialog.addEventListener("close", cancelProviderRefresh);
     presetPicker.addEventListener("change", () => {
         applyPreset(presetPicker.value);
     });
@@ -433,6 +435,13 @@ export function wirePhoiblePicker() {
         loadBtn.disabled = true;
     };
 
+    const cancelSearchTimer = () => {
+        if (searchTimer) {
+            window.clearTimeout(searchTimer);
+            searchTimer = 0;
+        }
+    };
+
     const resetState = () => {
         searchInput.value = "";
         nodes.phoibleResults.hidden = true;
@@ -441,10 +450,7 @@ export function wirePhoiblePicker() {
         nodes.phoibleHint.hidden = false;
         errorBox.textContent = "";
         clearInventorySelection();
-        if (searchTimer) {
-            window.clearTimeout(searchTimer);
-            searchTimer = 0;
-        }
+        cancelSearchTimer();
     };
 
     // Index of the currently keyboard-highlighted entry in the
@@ -616,9 +622,11 @@ export function wirePhoiblePicker() {
             try {
                 await ensurePhoibleLoaded();
             } catch (e) {
+                if (!dialog.open) return;
                 showPhoibleLoadError(e);
                 return;
             }
+            if (!dialog.open) return;
             nodes.phoibleLoading.setAttribute("aria-busy", "false");
             nodes.phoibleLoading.hidden = true;
             nodes.phoibleActive.hidden = false;
@@ -646,10 +654,7 @@ export function wirePhoiblePicker() {
 
     // Autocomplete debounce.
     searchInput.addEventListener("input", () => {
-        if (searchTimer) {
-            window.clearTimeout(searchTimer);
-            searchTimer = 0;
-        }
+        cancelSearchTimer();
         const query = searchInput.value;
         if (query.trim() === "") {
             // Deleting the typed language returns the picker to its
@@ -774,6 +779,7 @@ export function wirePhoiblePicker() {
     });
 
     nodes.phoibleCancel.addEventListener("click", close);
+    dialog.addEventListener("close", cancelSearchTimer);
 
     form.addEventListener("submit", (ev) => {
         ev.preventDefault();

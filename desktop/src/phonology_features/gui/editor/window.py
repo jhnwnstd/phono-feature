@@ -581,13 +581,17 @@ class InventoryEditor(QMainWindow):
             return False
         dlg = InputDialog(self)
         center_on_parent(dlg, self)
-        if dlg.exec() != QDialog.DialogCode.Accepted:
-            return False
-        # Dedupe (preserving order). InputDialog.accept already guaranteed
-        # both lists are non-empty.
-        segments = list(dict.fromkeys(dlg.get_segments()))
-        features = list(dict.fromkeys(dlg.get_features()))
-        provider = dlg.get_chosen_provider()
+        try:
+            if dlg.exec() != QDialog.DialogCode.Accepted:
+                return False
+            # Dedupe (preserving order). InputDialog.accept already guaranteed
+            # both lists are non-empty.
+            segments = list(dict.fromkeys(dlg.get_segments()))
+            features = list(dict.fromkeys(dlg.get_features()))
+            provider = dlg.get_chosen_provider()
+            inv_name = dlg.get_name()
+        finally:
+            dlg.deleteLater()
         initial_cells: Mapping[str, Mapping[str, str]] | None = None
         status_suffix = ""
         if provider is not None:
@@ -621,9 +625,10 @@ class InventoryEditor(QMainWindow):
             self._feature_source_version = None
         self._segments = segments
         self._features = features
-        self._inv_name = dlg.get_name()
+        self._inv_name = inv_name
         self._current_path = None
-        # A brand-new inventory starts with no source.
+        # A brand-new inventory starts with no carried metadata or source.
+        self._extra_metadata = {}
         self._source_text = ""
         self._refresh_source_btn()
         self._dirty = True
@@ -674,6 +679,10 @@ class InventoryEditor(QMainWindow):
         # indices that may no longer match the new table; drop them.
         self._undo_stack.clear()
         self._redo_stack.clear()
+        self._clear_remove_selection()
+        self._user_clicked_col = None
+        self._user_clicked_row = None
+        self._last_selection_region = None
         self._table.clear()
         self._table.setRowCount(len(self._features))
         self._table.setColumnCount(len(self._segments))
@@ -1437,15 +1446,13 @@ class InventoryEditor(QMainWindow):
         )
         if value is None:
             return
-        proposed = value.strip()
-        if proposed == "" or proposed == old:
+        others = [s for i, s in enumerate(self._segments) if i != col]
+        try:
+            proposed = validate_new_segment_label(value, others)
+        except ValueError as e:
+            self._status.showMessage(str(e))
             return
-        if any(
-            s == proposed for i, s in enumerate(self._segments) if i != col
-        ):
-            self._status.showMessage(
-                f"Segment '{proposed}' already exists; rename cancelled."
-            )
+        if proposed == old:
             return
         self._rename_segment_at(col, proposed)
         self._push_undo(_RenameEdit(index=col, old=old, new=proposed))
@@ -1580,9 +1587,12 @@ class InventoryEditor(QMainWindow):
         # override it.
         dlg.selectFile(suggest_filename(self._inv_name))
         center_on_parent(dlg, self)
-        if not dlg.exec():
-            return
-        path = dlg.selectedFiles()[0] if dlg.selectedFiles() else ""
+        try:
+            if not dlg.exec():
+                return
+            path = dlg.selectedFiles()[0] if dlg.selectedFiles() else ""
+        finally:
+            dlg.deleteLater()
         if not path:
             return
         if not path.endswith(".json"):
@@ -1653,9 +1663,12 @@ class InventoryEditor(QMainWindow):
         dlg.setAcceptMode(QFileDialog.AcceptMode.AcceptOpen)
         dlg.setFileMode(QFileDialog.FileMode.ExistingFile)
         center_on_parent(dlg, self)
-        if not dlg.exec():
-            return
-        path = dlg.selectedFiles()[0] if dlg.selectedFiles() else ""
+        try:
+            if not dlg.exec():
+                return
+            path = dlg.selectedFiles()[0] if dlg.selectedFiles() else ""
+        finally:
+            dlg.deleteLater()
         if path:
             self._load_existing(path)
 

@@ -86,9 +86,9 @@
 -->
 <meta http-equiv="Content-Security-Policy" content="
   default-src 'self';
-  script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net;
+  script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net/pyodide/v0.26.4/full/;
   worker-src 'self' blob:;
-  connect-src 'self' https://cdn.jsdelivr.net;
+  connect-src 'self' https://cdn.jsdelivr.net/pyodide/v0.26.4/full/;
   img-src 'self' data:;
   style-src 'self' 'unsafe-inline';
   font-src 'self';
@@ -268,9 +268,6 @@
               data-tab="contrasts" aria-selected="false">Contrasts</button>
     </div>
     <div class="analysis-actions">
-      <button class="analysis-action-btn analysis-complete-btn"
-              id="analysis-complete-btn" type="button" hidden
-              title="Select the segments needed to form a natural class">Complete class</button>
       <button class="analysis-action-btn" id="analysis-copy-btn"
               type="button" disabled
               title="Copy current tab text to clipboard">Copy</button>

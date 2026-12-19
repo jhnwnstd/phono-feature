@@ -149,7 +149,15 @@ const SEG_FIT_BUDGET_PX = 30;
 // text since the IPA glyph set across inventories is small.
 // Map is never evicted; cleared only when ``--font-ipa`` itself
 // changes (which never happens at runtime today).
+const _FONT_FIT_CACHE_MAX = 512;
 const _segFontSizeCache = new Map();
+
+function _cacheSetBounded(cache, key, value) {
+    if (cache.size >= _FONT_FIT_CACHE_MAX && !cache.has(key)) {
+        cache.delete(cache.keys().next().value);
+    }
+    cache.set(key, value);
+}
 
 /** Largest font-size (in 0.5px steps from ``naturalPx`` down to
  *  ``floorPx``) at which ``text`` fits ``budgetPx``, measured on the
@@ -165,17 +173,17 @@ function _pickFittedFontSize(
     if (cached !== undefined) return cached;
     _segMeasureCtx.font = `${fontPrefix}${naturalPx}px ${family}`;
     if (_segMeasureCtx.measureText(text).width <= budgetPx) {
-        cache.set(text, null);
+        _cacheSetBounded(cache, text, null);
         return null;
     }
     for (let px = naturalPx - 0.5; px >= floorPx; px -= 0.5) {
         _segMeasureCtx.font = `${fontPrefix}${px}px ${family}`;
         if (_segMeasureCtx.measureText(text).width <= budgetPx) {
-            cache.set(text, px);
+            _cacheSetBounded(cache, text, px);
             return px;
         }
     }
-    cache.set(text, floorPx);
+    _cacheSetBounded(cache, text, floorPx);
     return floorPx;
 }
 
@@ -194,7 +202,7 @@ export function _pickSegFontSize(text) {
 export const _editorCellSizePx = parseCSSLength("--editor-cell-size", 32);
 const EDITOR_FIT_BUDGET_PX = _editorCellSizePx - 4;
 const _editorFontFamily = (
-    _rootCS.getPropertyValue("--mono-family").trim()
+    _rootCS.getPropertyValue("--font-ipa").trim()
     || "ui-monospace, monospace"
 );
 const _editorHeaderFontSizeCache = new Map();

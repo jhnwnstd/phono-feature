@@ -21,7 +21,7 @@ _INVENTORIES = Path(__file__).resolve().parent.parent / "inventories"
 
 
 # ---------------------------------------------------------------------------
-# 1. Undo / Complete class
+# 1. Undo
 # ---------------------------------------------------------------------------
 
 
@@ -61,39 +61,6 @@ def test_hiding_only_class_in_undo_hides_undo_button(
     window._set_class_visible(VOWEL_GROUP_NAME, False)
     assert window._clear_undo is None
     assert not window.undo_seg_btn.isVisibleTo(window.seg_panel)
-
-
-def test_complete_class_skips_hidden_segments(window: MainWindow) -> None:
-    """Complete class must never select segments belonging to hidden classes."""
-    vowel = window.engine.grouped_segments[VOWEL_GROUP_NAME][0]  # type: ignore[union-attr]
-    window._set_class_visible(VOWEL_GROUP_NAME, False)
-    window.analysis.set_suggested_segments([vowel, "b"])
-    window._on_complete_class_requested()
-
-    assert "b" in window._selected_segments
-    assert vowel not in window._selected_segments
-    assert all(
-        btn._state == SegmentState.DEFAULT
-        for btn in window._seg_buttons[vowel]
-    )
-
-
-def test_complete_class_only_hidden_does_not_add_or_clear_undo(
-    window: MainWindow,
-) -> None:
-    """When all suggested segments are hidden, Complete class is a no-op."""
-    vowel = window.engine.grouped_segments[VOWEL_GROUP_NAME][0]  # type: ignore[union-attr]
-    window._on_segment_clicked("b", True)
-    window._clear_then_activate(Mode.SEG_TO_FEAT)
-    saved_undo = window._clear_undo
-    assert saved_undo is not None
-
-    window._set_class_visible(VOWEL_GROUP_NAME, False)
-    window.analysis.set_suggested_segments([vowel])
-    window._on_complete_class_requested()
-
-    assert window._selected_segments == []
-    assert window._clear_undo == saved_undo
 
 
 def test_clear_with_only_opposite_mode_saved_state_hides_undo(

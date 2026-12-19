@@ -94,6 +94,7 @@ def configure(
     # up duplicates (for example test setup re-calling configure).
     for h in list(root.handlers):
         root.removeHandler(h)
+        h.close()
 
     console = logging.StreamHandler(stream=sys.stderr)
     console.setLevel(console_level)

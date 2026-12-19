@@ -48,17 +48,24 @@ from __future__ import annotations
 import functools
 import json
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from functools import lru_cache
 from typing import Any, TypeVar, cast
 
+from phonology_shared.chart.consonants import (
+    TONES_GROUP_NAME,
+    VOWEL_GROUP_NAME,
+)
 from phonology_shared.data import (
+    MAX_CONSONANTS,
     MAX_FEATURES,
     MAX_SEGMENTS,
+    MAX_VOWELS,
     VALID_VALUES,
     Inventory,
     ValidationError,
 )
+from phonology_shared.data.inventory import parse_inventory_json_text
 
 # ``confirm_remove_*_prompt`` are re-exported on the api module so
 # main.js can resolve them via ``callBridge("confirm_remove_*", ...)``
@@ -188,6 +195,34 @@ def _parse_enforce(json_text: str, source_label: str) -> Inventory:
     return parse_inventory_checked(json_text, source_label)
 
 
+def _enforce_class_caps_from_groups(
+    grouped: Mapping[str, Sequence[str]],
+) -> None:
+    """Enforce per-class caps from an already-computed grouping mapping.
+
+    Avoids running ``group_segments`` twice during
+    :py:func:`load_inventory_json` (once for cap checking, once inside
+    ``build_inventory_summary``). Messages match
+    :py:func:`phonology_shared.chart.segment_classes.validate_class_caps`.
+    """
+    n_total = len({s for segs in grouped.values() for s in segs})
+    n_vowels = len(grouped.get(VOWEL_GROUP_NAME, ()))
+    n_tones = len(grouped.get(TONES_GROUP_NAME, ()))
+    n_consonants = n_total - n_vowels - n_tones
+    messages: list[str] = []
+    if n_vowels > MAX_VOWELS:
+        messages.append(
+            f"inventory has {n_vowels} vowels; hard cap is {MAX_VOWELS}"
+        )
+    if n_consonants > MAX_CONSONANTS:
+        messages.append(
+            f"inventory has {n_consonants} consonants; "
+            f"hard cap is {MAX_CONSONANTS}"
+        )
+    if messages:
+        raise ValidationError(tuple(messages))
+
+
 def load_inventory_json(
     json_text: str,
     source_label: str = "uploaded",
@@ -198,8 +233,13 @@ def load_inventory_json(
     Raises ``ValidationError`` with the same shape as
     ``Inventory.load`` so JS can surface the issues list.
     """
-    inventory = _parse_enforce(json_text, source_label)
-    return _swap_engine_summary(inventory, inventory.name or source_label)
+    raw = parse_inventory_json_text(json_text, source_label)
+    inventory = Inventory.parse(raw, source=source_label)
+    name = inventory.name or source_label
+    engine = FeatureEngine(inventory)
+    _enforce_class_caps_from_groups(engine.grouped_segments)
+    _set_engine(engine, name)
+    return build_inventory_summary(engine, name, mode=_match_mode)
 
 
 def load_inventory_json_status_only(
@@ -753,6 +793,7 @@ def get_grid_state() -> dict[str, Any]:
     }
 
 
+@_translate_engine_errors
 def inventory_cap_status_for_grid(
     segments: list[str],
     features: list[str],
@@ -772,6 +813,23 @@ def inventory_cap_status_for_grid(
     commit path; ``"0"`` cells are dropped so a segment with no positive
     features classifies the same way it would once saved.
     """
+    n_features = len(features)
+    n_segments = len(segments)
+    if len(cells) != n_features:
+        raise ValidationError(
+            (
+                f"cells has {len(cells)} rows, expected {n_features} "
+                "(one per feature)",
+            )
+        )
+    for r, row in enumerate(cells):
+        if len(row) != n_segments:
+            raise ValidationError(
+                (
+                    f"cells row {r} has {len(row)} columns, "
+                    f"expected {n_segments} (one per segment)",
+                )
+            )
     bundles: dict[str, dict[str, str]] = {}
     for c, seg in enumerate(segments):
         bundle: dict[str, str] = {}
@@ -790,6 +848,7 @@ def inventory_cap_status_for_grid(
     }
 
 
+@_translate_engine_errors
 def commit_inventory_from_grid(
     name: str,
     features: list[str],
@@ -864,18 +923,6 @@ def set_active_palette_mode(mode: str) -> None:
     """
     set_palette_mode(mode)
     _invalidate_analysis_caches()
-
-
-@_translate_engine_errors
-def project_segments_to_features(segs: list[str]) -> dict[str, str]:
-    """Mode-switch projection (SEG -> FEAT): the feature query
-    that represents the current segment selection. Empty list maps
-    to empty dict.
-    """
-    engine = _require_engine()
-    if not segs:
-        return {}
-    return engine.project_segments_to_features(list(segs))
 
 
 @_translate_engine_errors

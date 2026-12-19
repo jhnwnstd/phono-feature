@@ -392,6 +392,8 @@ def render_validation_report(issues: Sequence[str]) -> str:
 def compute_contrastive(
     engine: FeatureEngine,
     segs: list[str],
+    *,
+    categories: Mapping[str, FeatureCategory] | None = None,
 ) -> tuple[
     dict[str, dict[str, list[str]]],
     dict[str, dict[str, list[str]]],
@@ -439,7 +441,8 @@ def compute_contrastive(
     underspec_map: dict[str, dict[str, list[str]]] = {}
     if not segs:
         return contrastive_map, underspec_map
-    categories = engine.feature_categories(segs)
+    if categories is None:
+        categories = engine.feature_categories(segs)
     plus_segs = engine.plus_segs
     minus_segs = engine.minus_segs
     spec_segs = engine.spec_segs

@@ -26,9 +26,22 @@ __all__ = [
     "style_cell",
 ]
 
-# Fonts don't change with the theme so they're safe to cache at import.
-_CELL_FONT_BOLD = QFont("Noto Sans", 10, QFont.Weight.Bold)
-_CELL_FONT_NORMAL = QFont("Noto Sans", 10)
+# Constructed lazily after QApplication exists (importing this module
+# before creating a QApplication must not touch Qt font APIs).
+_CELL_FONT_BOLD: QFont | None = None
+_CELL_FONT_NORMAL: QFont | None = None
+
+
+def _cell_font(*, bold: bool) -> QFont:
+    global _CELL_FONT_BOLD, _CELL_FONT_NORMAL
+    if bold:
+        if _CELL_FONT_BOLD is None:
+            _CELL_FONT_BOLD = QFont("Noto Sans", 10, QFont.Weight.Bold)
+        return _CELL_FONT_BOLD
+    if _CELL_FONT_NORMAL is None:
+        _CELL_FONT_NORMAL = QFont("Noto Sans", 10)
+    return _CELL_FONT_NORMAL
+
 
 # Item flags don't depend on value either. Hoisting the bitwise OR
 # matters because make_cell is called for every grid cell on load:
@@ -94,4 +107,4 @@ def style_cell(item: QTableWidgetItem, value: str) -> None:
     fg, bg = _cell_brushes(value)
     item.setForeground(fg)
     item.setBackground(bg)
-    item.setFont(_CELL_FONT_BOLD if value != "0" else _CELL_FONT_NORMAL)
+    item.setFont(_cell_font(bold=value != "0"))

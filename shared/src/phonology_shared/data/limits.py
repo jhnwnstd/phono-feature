@@ -21,6 +21,10 @@ do not trigger advisories on every load.
 
 from __future__ import annotations
 
+# Maximum number of phase values in one ``segment_sequences`` tier.
+# PHOIBLE's longest real sequence is 4 (e.g. ``ŋɡmb`` on Sonorant).
+MAX_SEQUENCE_LEN: int = 64
+
 # Hard caps.
 MAX_NAME_LENGTH: int = 256
 MAX_FEATURES: int = 40

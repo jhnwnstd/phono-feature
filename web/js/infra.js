@@ -34,7 +34,6 @@ const NODE_IDS = Object.freeze({
     analysisTabClass: "analysis-tab-class",
     analysisTabFeatures: "analysis-tab-features",
     analysisTabContrasts: "analysis-tab-contrasts",
-    analysisCompleteBtn: "analysis-complete-btn",
     analysisCopyBtn: "analysis-copy-btn",
     analysisContentClass: "analysis-content-class",
     analysisContentFeatures: "analysis-content-features",

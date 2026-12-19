@@ -14,7 +14,6 @@ import {
     _restoreFeatureQueryMarkers,
     activateAnalysisTab,
     activateMode,
-    completeNaturalClass,
     getActiveAnalysisPanel,
     hasActiveSelection,
     onFeatureClicked,
@@ -186,11 +185,6 @@ export function wireAnalysisTabs() {
             if (btn.disabled) return;
             if (btn.getAttribute("aria-selected") === "true") return;
             activateAnalysisTab(name);
-        });
-    }
-    if (nodes.analysisCompleteBtn) {
-        nodes.analysisCompleteBtn.addEventListener("click", () => {
-            completeNaturalClass();
         });
     }
     if (nodes.analysisCopyBtn) {

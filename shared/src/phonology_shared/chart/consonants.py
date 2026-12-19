@@ -903,7 +903,8 @@ def _apply_breakout(
         return False
     if not _should_break_out(len(subgroup), inventory_size):
         return False
-    remainder = [s for s in parent_members if s not in subgroup]
+    subgroup_set = set(subgroup)
+    remainder = [s for s in parent_members if s not in subgroup_set]
     if remainder:
         assignment[parent_name] = remainder
         assignment[new_name] = subgroup
@@ -1220,6 +1221,8 @@ def _reach_bundle_matches(
 def reached_classes(
     norm_bundle: Mapping[str, str],
     seg_seqs: Mapping[str, Sequence[str]],
+    *,
+    phases: Sequence[Mapping[str, str]] | None = None,
 ) -> set[str]:
     """The set of COARSE manner classes a segment EXISTENTIALLY reaches:
     some phase satisfies the class's is_member test (plus the affricate
@@ -1234,7 +1237,8 @@ def reached_classes(
     tiers only; never a group label or a chosen phase. This is the ONE
     source of truth, shared with the ∃-reach fixture generator.
     """
-    phases = segment_phase_bundles(norm_bundle, seg_seqs)
+    if phases is None:
+        phases = segment_phase_bundles(norm_bundle, seg_seqs)
     # ``delrel`` is read off the SEQUENCE, not off ``phases``. For a
     # ragged segment ``phases`` is just the two anchors, so an interior
     # ``+delrel`` would be invisible there; the single-feature read needs
@@ -1584,7 +1588,8 @@ def group_segments(
     multi_reach: dict[str, set[str]] = {}
     for sym, feats in norm.items():
         seg_seqs = seqs.get(sym, {})
-        reached = reached_classes(feats, seg_seqs)
+        phases = segment_phase_bundles(feats, seg_seqs)
+        reached = reached_classes(feats, seg_seqs, phases=phases)
         # A PLAIN affricate is a segment whose reach beyond Plosives /
         # Fricatives is exactly Affricates. Its closure phase
         # necessarily satisfies the Plosives spec and a fricated
@@ -1617,7 +1622,7 @@ def group_segments(
         )
         has_vowel_phase = may_be_vowel and any(
             phase.get("syllabic") == "+" and phase.get("consonantal") != "+"
-            for phase in segment_phase_bundles(feats, seg_seqs)
+            for phase in phases
         )
         if has_vowel_phase and feats.get("click", "0") != "+":
             assignment[VOWEL_GROUP_NAME].append(sym)

@@ -56,9 +56,7 @@ export const state = {
     // non-empty selection: { pane: "seg" | "feat", mode,
     // selected_segments, selected_features }.
     clear_undo: null,
-    // Suggested completion segments from the most recent SEG-mode
-    // analysis pass; powers the analysis pane's "Complete class" button.
-    last_suggested: [],
+    lastAnalysisHtml: {},
 };
 
 // Display label for the vowel group; mirrors the shared

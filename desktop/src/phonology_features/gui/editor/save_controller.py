@@ -74,6 +74,7 @@ class _SaveController(QObject):
     """
 
     save_finished = pyqtSignal(str, str)
+    _worker_finished = pyqtSignal(int, str, str)
     save_drained = pyqtSignal()
 
     def __init__(
@@ -91,7 +92,8 @@ class _SaveController(QObject):
         self.save_in_flight: bool = False
         self.dirty: bool = False
         self.draining_save: bool = False
-        self.save_finished.connect(self._on_save_finished)
+        self._save_gen: int = 0
+        self._worker_finished.connect(self._on_worker_finished)
 
     # ------------------------------------------------------------------
     # Save entry / completion
@@ -132,6 +134,8 @@ class _SaveController(QObject):
             return
 
         self.save_in_flight = True
+        self._save_gen += 1
+        gen = self._save_gen
         # Clear dirty at snapshot time. Any edit before completion
         # re-dirties via _push_undo. Without this clear here,
         # _on_save_finished would unconditionally clear dirty and
@@ -162,7 +166,7 @@ class _SaveController(QObject):
                 _log.exception("save worker failed: %s", basename)
             finally:
                 try:
-                    self.save_finished.emit(path, err)
+                    self._worker_finished.emit(gen, path, err)
                 except RuntimeError:
                     # The window was destroyed mid-write (close drain
                     # timed out, Qt deleted the C++ widget), so PyQt
@@ -178,14 +182,27 @@ class _SaveController(QObject):
 
         threading.Thread(target=worker, daemon=True).start()
 
+    def _on_worker_finished(self, gen: int, path: str, error: str) -> None:
+        """Gate internal worker completions on generation before
+        dispatching state updates and public ``save_finished``."""
+        if gen != self._save_gen:
+            _log.debug(
+                "ignoring stale save completion (gen %d != %d): %s",
+                gen,
+                self._save_gen,
+                os.path.basename(path),
+            )
+            return
+        self._on_save_finished(path, error)
+
     def _on_save_finished(self, path: str, error: str) -> None:
         """Main-thread completion handler for the background save.
-            ``error`` is empty on success; otherwise the worker's
+        ``error`` is empty on success; otherwise the worker's
         ``TypeName: message`` string (or its interrupted-save default).
 
-            Branches structured as if/else (not early-return) so the
-            ``save_drained.emit()`` at the end runs on BOTH paths.
-            wait_for_save quits the nested loop only when this fires.
+        Emit ``save_drained`` BEFORE presenting any modal warning so
+        ``wait_for_save``'s timeout timer does not expire while the user
+        is reading the dialog.
         """
         self.save_in_flight = False
         basename = os.path.basename(path)
@@ -195,6 +212,8 @@ class _SaveController(QObject):
             # bar correctly reflect the unsaved state.
             self.dirty = True
             _log.warning("save failed: %s: %s", basename, error)
+            self.save_drained.emit()
+            self.save_finished.emit(path, error)
             show_warning(
                 self._b,
                 "Save failed",
@@ -210,7 +229,8 @@ class _SaveController(QObject):
             self._b._current_path = path
             self._b._update_title()
             self._status.showMessage(f"Saved to {basename}")
-        self.save_drained.emit()
+            self.save_drained.emit()
+            self.save_finished.emit(path, error)
 
     # ------------------------------------------------------------------
     # Drain helpers (Save+Close, Save-As, post-close)

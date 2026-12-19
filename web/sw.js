@@ -31,6 +31,7 @@
 
 const BUILD_ID = "__BUILD_ID__";
 const CACHE_NAME = `features-cache-${BUILD_ID}`;
+const PYODIDE_CACHE_NAME = "pyodide-cache-v0.26.4";
 const PRECACHE = __PRECACHE_LIST__;
 const PYODIDE_ORIGIN = "https://cdn.jsdelivr.net";
 
@@ -45,7 +46,7 @@ self.addEventListener("activate", (event) => {
         caches.keys().then((keys) =>
             Promise.all(
                 keys
-                    .filter((k) => k !== CACHE_NAME)
+                    .filter((k) => k.startsWith("features-cache-") && k !== CACHE_NAME)
                     .map((k) => caches.delete(k)),
             )
         ),
@@ -73,19 +74,22 @@ self.addEventListener("fetch", (event) => {
     if (isIndexHtml) {
         event.respondWith(staleWhileRevalidate(event, req));
     } else {
-        event.respondWith(cacheFirst(req));
+        event.respondWith(
+            cacheFirst(req, pyodideCdn ? PYODIDE_CACHE_NAME : CACHE_NAME),
+        );
     }
 });
 
-async function cacheFirst(req) {
-    const cache = await caches.open(CACHE_NAME);
+async function cacheFirst(req, cacheName = CACHE_NAME) {
+    const cache = await caches.open(cacheName);
     const cached = await cache.match(req);
     if (cached) return cached;
     try {
         const response = await fetch(req);
-        // Don't cache error responses; a transient 5xx shouldn't
-        // pin the user to an error page.
-        if (response.ok) cache.put(req, response.clone());
+        // Only cache complete 200 responses; skip errors and 206 partials.
+        if (response.status === 200) {
+            await cache.put(req, response.clone()).catch(() => {});
+        }
         return response;
     } catch (_e) {
         return cached || Response.error();
@@ -96,8 +100,10 @@ async function staleWhileRevalidate(event, req) {
     const cache = await caches.open(CACHE_NAME);
     const cached = await cache.match(req);
     const networkPromise = fetch(req)
-        .then((response) => {
-            if (response.ok) cache.put(req, response.clone());
+        .then(async (response) => {
+            if (response.status === 200) {
+                await cache.put(req, response.clone()).catch(() => {});
+            }
             return response;
         })
         .catch(() => cached || Response.error());

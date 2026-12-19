@@ -13,11 +13,13 @@ pane.
 
 from __future__ import annotations
 
+from functools import partial
 import json
 import os
 import time
 from typing import TYPE_CHECKING
 
+from PyQt6 import sip
 from PyQt6.QtCore import QFileSystemWatcher, QTimer
 from PyQt6.QtGui import QStandardItemModel
 
@@ -377,6 +379,14 @@ class InventoryDirController:
     # ------------------------------------------------------------------
     # Watcher signal handlers
     # ------------------------------------------------------------------
+    def _rearm_watcher_path(self, path: str) -> None:
+        """Re-add ``path`` to the file watcher after a rename-save if
+        the window and watcher are still alive."""
+        if sip.isdeleted(self._w) or sip.isdeleted(self._watcher):
+            return
+        if path not in self._watcher.files():
+            self._watcher.addPath(path)
+
     def _on_file_changed(self, path: str) -> None:
         """Called by QFileSystemWatcher when the watched file
         changes."""
@@ -384,11 +394,7 @@ class InventoryDirController:
         # needed (see _WATCHER_REARM_DELAY_MS).
         QTimer.singleShot(
             _WATCHER_REARM_DELAY_MS,
-            lambda: (
-                self._watcher.addPath(path)
-                if path not in self._watcher.files()
-                else None
-            ),
+            partial(self._rearm_watcher_path, path),
         )
         self._reload_timer.start()
 
@@ -449,5 +455,5 @@ class InventoryDirController:
         if path and os.path.isfile(path):
             fname = os.path.basename(path)
             _log.info("auto-reload (watcher fired): %s", fname)
-            self._w._load_path(path)
-            self._w.status.showMessage(f"Auto-reloaded “{fname}”")
+            if self._w._load_path(path):
+                self._w.status.showMessage(f"Auto-reloaded “{fname}”")

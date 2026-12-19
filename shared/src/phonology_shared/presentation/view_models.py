@@ -304,8 +304,10 @@ def summarize_segment_selection(
         underspec_map = {}
     else:
         common = engine.common_features(segs)
-        contrastive_map, underspec_map = compute_contrastive(engine, segs)
         categories = engine.feature_categories(segs)
+        contrastive_map, underspec_map = compute_contrastive(
+            engine, segs, categories=categories
+        )
         feature_rows = {}
         for feat in engine.features:
             cat = categories.get(feat, FeatureCategory.ALL_ZERO)

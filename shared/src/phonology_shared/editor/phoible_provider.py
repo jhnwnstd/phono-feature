@@ -232,12 +232,13 @@ class PhoibleProvider:
                 f"got {type(index_table).__name__}"
             )
 
-        self.version = str(index_table.get("version", "PHOIBLE 2.0"))
+        new_version = str(index_table.get("version", "PHOIBLE 2.0"))
 
         # Materialise the descriptor list and a language-name index
-        # for O(1) lookups during the dialog flow. ``language_index``
-        # carries case-folded keys so the autocomplete matches
-        # behave consistently regardless of input case.
+        # for O(1) lookups during the dialog flow. Build into local
+        # containers and swap onto ``self`` only after every check
+        # succeeds so a malformed payload cannot leave a half-ingested
+        # index behind.
         raw_inventories = index_table.get("inventories")
         if raw_inventories is None:
             raise ValueError(
@@ -250,8 +251,8 @@ class PhoibleProvider:
                 f"{type(raw_inventories).__name__!s}, expected list; "
                 "rerun bake_phoible to regenerate"
             )
-        self._inventories = {}
-        self._by_language = {}
+        new_inventories: dict[str, InventoryDescriptor] = {}
+        new_by_language: dict[str, list[str]] = {}
         skipped_no_id = 0
         for entry in raw_inventories:
             if not isinstance(entry, Mapping):
@@ -261,6 +262,19 @@ class PhoibleProvider:
             if not inv_id:
                 skipped_no_id += 1
                 continue
+            raw_count = entry.get("segment_count", 0)
+            if isinstance(raw_count, bool):
+                raise ValueError(
+                    f"PHOIBLE index entry {inv_id!r} has non-integer "
+                    f"'segment_count': {raw_count!r}"
+                )
+            try:
+                seg_count = int(raw_count)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(
+                    f"PHOIBLE index entry {inv_id!r} has invalid "
+                    f"'segment_count': {raw_count!r}"
+                ) from exc
             descriptor = InventoryDescriptor(
                 id=inv_id,
                 language_name=str(entry.get("language_name", "")),
@@ -269,28 +283,17 @@ class PhoibleProvider:
                 dialect=entry.get("dialect"),
                 source_short=str(entry.get("source_short", "PHOIBLE")),
                 source_description=str(entry.get("source_description", "")),
-                segment_count=int(entry.get("segment_count", 0)),
+                segment_count=seg_count,
                 source_url=str(entry.get("source_page_url", "")),
             )
-            self._inventories[inv_id] = descriptor
-            self._by_language.setdefault(
+            new_inventories[inv_id] = descriptor
+            new_by_language.setdefault(
                 descriptor.language_name.casefold(), []
             ).append(inv_id)
-        if skipped_no_id and not self._inventories:
+        if skipped_no_id and not new_inventories:
             raise ValueError(
                 f"PHOIBLE index has {skipped_no_id} entries but none "
                 "have a usable 'id' field; rerun bake_phoible"
-            )
-        if skipped_no_id:
-            # Some entries loaded, so this is a degraded-but-usable
-            # index, not a hard failure. Surface the dropped count so a
-            # bad bake that quietly loses languages from the picker is
-            # diagnosable instead of invisible.
-            _log.warning(
-                "PHOIBLE index: dropped %d entr%s with no usable 'id'; "
-                "rerun bake_phoible if languages are missing",
-                skipped_no_id,
-                "y" if skipped_no_id == 1 else "ies",
             )
 
         # Sorted language-name list for fast prefix/substring scan.
@@ -302,7 +305,15 @@ class PhoibleProvider:
         # ``"KOREAN"``. Both surface the SAME ``list_inventories``
         # result because the by-language index keys on casefolded
         # names already.
-        raw_languages = index_table.get("languages") or []
+        raw_languages = index_table.get("languages")
+        if raw_languages is None:
+            raw_languages = []
+        elif not isinstance(raw_languages, list):
+            raise ValueError(
+                "PHOIBLE index 'languages' is "
+                f"{type(raw_languages).__name__!s}, expected list; "
+                "rerun bake_phoible to regenerate"
+            )
         by_folded: dict[str, str] = {}
         for entry in raw_languages:
             if not isinstance(entry, Mapping):
@@ -320,7 +331,24 @@ class PhoibleProvider:
         # the dedup map above; keeping them means every debounced
         # autocomplete keystroke scans precomputed folds instead of
         # re-casefolding all ~2,700 names per query.
-        self._language_search_index = sorted(by_folded.items())
+        new_search_index = sorted(by_folded.items())
+
+        if skipped_no_id:
+            # Some entries loaded, so this is a degraded-but-usable
+            # index, not a hard failure. Surface the dropped count so a
+            # bad bake that quietly loses languages from the picker is
+            # diagnosable instead of invisible.
+            _log.warning(
+                "PHOIBLE index: dropped %d entr%s with no usable 'id'; "
+                "rerun bake_phoible if languages are missing",
+                skipped_no_id,
+                "y" if skipped_no_id == 1 else "ies",
+            )
+
+        self.version = new_version
+        self._inventories = new_inventories
+        self._by_language = new_by_language
+        self._language_search_index = new_search_index
         self._index_loaded = True
 
     @classmethod
@@ -441,7 +469,6 @@ class PhoibleProvider:
                 if isinstance(raw, Mapping)
                 else {}
             )
-            self._segments_by_inventory[inventory_id] = cached
             raw_seq = self._raw_sequences_by_inventory.get(inventory_id)
             self._sequences_by_inventory[inventory_id] = (
                 {
@@ -452,6 +479,10 @@ class PhoibleProvider:
                 if isinstance(raw_seq, Mapping)
                 else {}
             )
+            # Write the sentinel cache entry last so a partial failure
+            # while building sequences cannot leave a KeyError-prone
+            # cache state.
+            self._segments_by_inventory[inventory_id] = cached
         return cached, self._sequences_by_inventory[inventory_id]
 
     # ------------------------------------------------------------------
@@ -470,7 +501,7 @@ class PhoibleProvider:
         hit, the caller can detect "more matches available" by
         comparing ``len(result)`` to ``limit``.
         """
-        if not query:
+        if not query or limit <= 0:
             return []
         needle = query.casefold()
         out: list[str] = []
@@ -651,16 +682,36 @@ def materialize_phoible_inventory(
         # anyway, so they are copied as-is here. ``segment_sequences``
         # drives the engine's tier reads; ``segment_secondary`` is the
         # derived offset bundle the vowel chart consumes.
-        metadata["segment_sequences"] = {
-            canonicalize_segment_label(seg): {
+        canonical_seqs: dict[str, dict[str, list[str]]] = {}
+        raw_seq_origins: dict[str, str] = {}
+        for seg, feats in generated.segment_sequences.items():
+            c_seg = canonicalize_segment_label(seg)
+            prior = raw_seq_origins.get(c_seg)
+            if prior is not None:
+                raise ValueError(
+                    f"PHOIBLE inventory {inventory_id!r}: contour segment "
+                    f"keys {prior!r} and {seg!r} collide after "
+                    f"canonicalization ({c_seg!r})"
+                )
+            raw_seq_origins[c_seg] = seg
+            canonical_seqs[c_seg] = {
                 feat: list(vals) for feat, vals in feats.items()
             }
-            for seg, feats in generated.segment_sequences.items()
-        }
-        metadata["segment_secondary"] = {
-            canonicalize_segment_label(seg): dict(bundle)
-            for seg, bundle in generated.segment_secondary.items()
-        }
+        canonical_sec: dict[str, dict[str, str]] = {}
+        raw_sec_origins: dict[str, str] = {}
+        for seg, bundle in generated.segment_secondary.items():
+            c_seg = canonicalize_segment_label(seg)
+            prior = raw_sec_origins.get(c_seg)
+            if prior is not None:
+                raise ValueError(
+                    f"PHOIBLE inventory {inventory_id!r}: secondary segment "
+                    f"keys {prior!r} and {seg!r} collide after "
+                    f"canonicalization ({c_seg!r})"
+                )
+            raw_sec_origins[c_seg] = seg
+            canonical_sec[c_seg] = dict(bundle)
+        metadata["segment_sequences"] = canonical_seqs
+        metadata["segment_secondary"] = canonical_sec
 
     inventory = Inventory.from_grid(
         name=name,

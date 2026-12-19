@@ -48,15 +48,13 @@ def app_qss() -> str:
     ``QToolTip``'s shared palette and skips the global re-polish.
 
     Shape rules (border, radius, padding) belong here because they
-    don't change with the theme. Two palette colors are baked in
-    at startup (window background, tooltip border); the toggle path
-    overrides the background per widget via ``set_css`` and
-    refreshes tooltip text via ``apply_tooltip_palette``, so only
-    the tooltip border keeps its startup color.
+    don't change with the theme. Window background comes from
+    ``apply_app_palette()`` (``QPalette.ColorRole.Window``) so theme
+    toggles never need a ``setStyleSheet`` polish cascade on
+    ``QMainWindow``. Only the tooltip border keeps its startup color.
     """
     return (
-        f"QMainWindow {{ background: {C['bg']}; }}"
-        f" QToolTip {{"
+        f"QToolTip {{"
         f" border: 1px solid {C['border']};"
         f" border-radius: 4px;"
         f" padding: 4px 7px;"

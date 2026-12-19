@@ -28,6 +28,7 @@ should still be able to launch the app.
 
 from __future__ import annotations
 
+import pickle
 from enum import StrEnum
 from typing import Any, TypeVar, cast, overload
 
@@ -119,7 +120,15 @@ def safe_read_setting(
     """
     try:
         value = settings.value(key, default)
-    except (SystemError, ModuleNotFoundError, TypeError):
+    except (
+        SystemError,
+        ModuleNotFoundError,
+        TypeError,
+        ValueError,
+        EOFError,
+        AttributeError,
+        pickle.UnpicklingError,
+    ):
         settings.remove(key)
         return default
     if expected_type is not None and not isinstance(value, expected_type):

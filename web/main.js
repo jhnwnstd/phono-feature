@@ -34,7 +34,6 @@ import {
     wireStatusbarBrand,
     wireThemeToggle,
 } from "./js/prefs.js";
-import { _refreshButtonStrideCache } from "./js/segments.js";
 import {
     registerServiceWorker,
     wireAnalysisTabs,
@@ -51,10 +50,6 @@ import {
 
 async function main() {
     initNodes();
-    // Cache the baked --seg-btn-w / --seg-btn-gap CSS vars once
-    // so the per-relayout column picker doesn't walk the cascade
-    // on every splitter drag.
-    _refreshButtonStrideCache();
     wireStatusbarBrand();
     wireBugButton();
     wireThemeToggle();
