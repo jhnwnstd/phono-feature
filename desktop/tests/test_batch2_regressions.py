@@ -132,8 +132,9 @@ def test_fresh_install_fits_vsplit_after_show(
         QSettings.setPath(fmt, QSettings.Scope.UserScope, str(settings_dir))
 
     w = MainWindow(startup_path=str(_INVENTORIES / "hayes_features.json"))
-    # Pre-show vsplit must not have been forced to the 15/15 bogus split.
-    assert w._vsplit.sizes() != [15, 15]
+    # Pre-show QSplitter.sizes() is platform-dependent (macOS/Windows report
+    # [15, 15] for an unshown widget); assert the real invariant: no saved
+    # splitter state exists before show and post-show fit sizes the pane.
     assert not w._geom.has_saved_splitter
 
     w.resize(1536, 1080)

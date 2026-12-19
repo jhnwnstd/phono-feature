@@ -174,17 +174,24 @@ def test_cap_counter_matches_chart_with_sequences_on_phoible():
         normalized_sequences_for_inventory,
     )
     from phonology_shared.editor.phoible_provider import (
+        PhoibleSnapshotNotAvailable,
         default_phoible_provider,
         materialize_phoible_inventory,
     )
     from phonology_shared.theory.feature_engine import FeatureEngine
 
-    prov = default_phoible_provider()
+    try:
+        prov = default_phoible_provider()
+    except PhoibleSnapshotNotAvailable as exc:
+        pytest.skip(f"PHOIBLE provider unavailable: {exc}")
     for inv_id, expected_v, expected_c in (
         ("2473", 50, 37),
         ("1055", 25, 20),
     ):
-        inv = materialize_phoible_inventory(prov, inv_id)
+        try:
+            inv = materialize_phoible_inventory(prov, inv_id)
+        except PhoibleSnapshotNotAvailable as exc:
+            pytest.skip(f"PHOIBLE provider unavailable: {exc}")
         eng = FeatureEngine(inv)
         seqs = normalized_sequences_for_inventory(inv)
         assert seqs is not None

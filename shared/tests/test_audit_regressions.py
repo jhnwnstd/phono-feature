@@ -193,12 +193,16 @@ def test_parse_inventory_json_text_large_int_raises_validation_error() -> None:
 
 def test_phoible_2251_wildcard_bundles_untruncated() -> None:
     from phonology_shared.editor.phoible_provider import (
+        PhoibleSnapshotNotAvailable,
         default_phoible_provider,
         materialize_phoible_inventory,
     )
 
-    prov = default_phoible_provider()
-    inv = materialize_phoible_inventory(prov, "2251")
+    try:
+        prov = default_phoible_provider()
+        inv = materialize_phoible_inventory(prov, "2251")
+    except PhoibleSnapshotNotAvailable as exc:
+        pytest.skip(f"PHOIBLE provider unavailable: {exc}")
     eng = FeatureEngine(inv)
     t0 = time.perf_counter()
     bundles = eng.find_all_minimal_bundles(["iːɛ"], mode=MatchMode.WILDCARD)
