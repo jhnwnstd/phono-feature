@@ -862,18 +862,51 @@ dialog input[type="text"]:focus-visible {
 .vowel-chart-title:hover::after {
   color: var(--accent);
 }
-/* The Clear button pins to the far right of the panel header.
-   ``margin-left: auto`` absorbs any leftover horizontal space so
-   the title (and any siblings placed right after it, like the
-   wildcard toggle inside the Features panel) stay clustered on
-   the left edge. Replaces the previous ``flex: 1`` on
-   ``.panel-title`` which pushed every sibling rightward and so
-   couldn't keep an inline action button next to the title. */
-.panel-clear-btn { margin-left: auto; }
+/* The right-side header cluster (Undo + Clear) pins to the far right
+   of the panel header. ``margin-left: auto`` absorbs any leftover
+   horizontal space so the title, filter input, and inline action button
+   stay clustered on the left edge. */
+.panel-header-actions {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+  flex-shrink: 0;
+}
+.panel-filter-input {
+  min-width: 0;
+  width: 100px;
+  max-width: 140px;
+  flex: 0 1 120px;
+  height: var(--control-h-xs);
+  padding: 0 var(--space-sm);
+  border: var(--border-thin) solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--font-size-label);
+}
+.panel-filter-input::placeholder {
+  color: var(--text-dim);
+}
+.panel-filter-input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+  border-color: var(--accent);
+}
+.panel-filter-input:focus:not(:focus-visible) {
+  border-color: var(--accent);
+}
+.panel-title {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
 .panel[data-active="true"] .panel-title {
   color: var(--text);
 }
-.panel-clear-btn {
+.panel-clear-btn,
+.panel-undo-btn {
   height: var(--control-h-xs);
   padding: 0 10px;
   border: var(--border-thin) solid var(--border);
@@ -883,11 +916,28 @@ dialog input[type="text"]:focus-visible {
   font: inherit;
   font-size: var(--font-size-label);
   cursor: pointer;
+  white-space: nowrap;
 }
-.panel-clear-btn:hover {
+.panel-undo-btn {
+  padding: 0 8px;
+}
+.panel-undo-btn[hidden] {
+  display: none;
+}
+.panel-clear-btn:hover,
+.panel-undo-btn:hover {
   color: var(--accent);
   border-color: var(--accent);
   background: var(--accent-light);
+}
+@media (max-width: 600px) {
+  .panel-header {
+    gap: var(--space-sm);
+    padding: var(--space-sm) var(--space-md);
+  }
+  .panel-filter-input {
+    max-width: 110px;
+  }
 }
 .panel-body {
   flex: 1;
@@ -1017,6 +1067,19 @@ body[data-input="mouse"] .seg-btn:not([data-state="selected"]):not([data-state="
   background: var(--accent-light);
   color: var(--accent);
   border: var(--border-std) solid var(--accent);
+}
+
+/* Author display rules above beat the UA [hidden] attribute; restate
+   hidden explicitly for filterable segment and feature containers. */
+.seg-btn[hidden],
+.seg-group[hidden],
+.feat-row[hidden],
+.feat-group[hidden] {
+  display: none;
+}
+/* Dim non-matching vowel buttons in place so trapezoid geometry holds. */
+.seg-btn.is-filtered-out {
+  opacity: 0.2;
 }
 
 /* Corner count on a consonant that renders in several manner classes
@@ -1826,6 +1889,48 @@ body[data-input="mouse"] .feat-btn[data-polarity="-"]:hover {
 .analysis-tab:disabled {
   color: var(--border);
   cursor: not-allowed;
+}
+.analysis-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  padding-bottom: 2px;
+}
+.analysis-action-btn {
+  height: var(--control-h-xs);
+  padding: 0 var(--space-md);
+  border: var(--border-thin) solid var(--border);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-dim);
+  font: inherit;
+  font-size: var(--font-size-label);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.analysis-action-btn[hidden] {
+  display: none;
+}
+.analysis-action-btn:hover:not(:disabled) {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--accent-light);
+}
+.analysis-action-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.analysis-complete-btn {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--accent-light);
+  font-weight: 600;
+}
+.analysis-complete-btn:hover:not(:disabled) {
+  background: var(--accent);
+  color: var(--btn-primary-text);
+  border-color: var(--accent);
 }
 /* Class-tab colour cues, replacing the previous "Natural class:
    Yes/No" body text. The state attribute is set by JS from the

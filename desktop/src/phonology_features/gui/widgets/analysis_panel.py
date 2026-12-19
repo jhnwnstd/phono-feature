@@ -8,10 +8,13 @@ it's specific to the analysis pane's QTabBar.
 
 from __future__ import annotations
 
-from PyQt6.QtCore import QMimeData, QSize
+from PyQt6.QtCore import QMimeData, QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QFont
 from PyQt6.QtWidgets import (
+    QApplication,
     QGridLayout,
+    QHBoxLayout,
+    QPushButton,
     QSizePolicy,
     QTabWidget,
     QTextEdit,
@@ -145,9 +148,16 @@ class AnalysisPanel(QWidget):
     _TAB_FEATURES_IDX = 1
     _TAB_CONTRASTS_IDX = 2
 
+    complete_class_requested = pyqtSignal()
+    copied_message = pyqtSignal(str)
+
     # Floor for the active tab's content so a single-line output still
     # presents as a real pane, not a thin strip.
     _CONTENT_TAB_MIN_H = 60
+
+    # Compact height for tab-bar corner buttons so they add zero vertical
+    # height above the tab pane.
+    _ACTION_BTN_H = 22
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -172,6 +182,35 @@ class AnalysisPanel(QWidget):
         self.tabs.addTab(self._tab_class, "Class")
         self.tabs.addTab(self._tab_features, "Features")
         self.tabs.addTab(self._tab_contrasts, "Contrasts")
+        self._suggested_segments: list[str] = []
+        self._actions_bar = QWidget(self.tabs)
+        actions_lay = QHBoxLayout(self._actions_bar)
+        actions_lay.setContentsMargins(0, 0, 0, 2)
+        actions_lay.setSpacing(6)
+        btn_font = QFont("Noto Sans", 9)
+        self.complete_class_btn = QPushButton(
+            "Complete class", self._actions_bar
+        )
+        self.complete_class_btn.setFont(btn_font)
+        self.complete_class_btn.setFixedHeight(self._ACTION_BTN_H)
+        self.complete_class_btn.setAccessibleName("Complete natural class")
+        self.complete_class_btn.clicked.connect(
+            self.complete_class_requested.emit
+        )
+        self.complete_class_btn.hide()
+        self.copy_btn = QPushButton("Copy", self._actions_bar)
+        self.copy_btn.setFont(btn_font)
+        self.copy_btn.setFixedHeight(self._ACTION_BTN_H)
+        self.copy_btn.setToolTip("Copy current tab text to clipboard")
+        self.copy_btn.setAccessibleName("Copy analysis text")
+        self.copy_btn.setEnabled(False)
+        self.copy_btn.clicked.connect(self._on_copy_clicked)
+        actions_lay.addWidget(self.complete_class_btn)
+        actions_lay.addWidget(self.copy_btn)
+        self.tabs.setCornerWidget(
+            self._actions_bar, Qt.Corner.TopRightCorner
+        )
+        self.tabs.currentChanged.connect(self._on_tab_changed)
         # Back-compat alias for ``self.analysis.content`` in older
         # tests + call sites; the Class tab is the primary output.
         self.content = self._tab_class
@@ -213,6 +252,90 @@ class AnalysisPanel(QWidget):
         for tab in (self._tab_class, self._tab_features, self._tab_contrasts):
             set_css(tab, text_edit_css)
         set_css(self.tabs, _class_state_stylesheet(self._class_state))
+        set_css(self._actions_bar, "background: transparent;")
+        set_css(
+            self.copy_btn,
+            f"QPushButton {{"
+            f" color: {C['text']}; background: transparent;"
+            f" border: 1px solid {C['border']};"
+            f" border-radius: 5px; padding: 0 10px;"
+            f" }}"
+            f" QPushButton:hover:enabled {{"
+            f" background: {C['bg']}; color: {C['text']}; }}"
+            f" QPushButton:disabled {{"
+            f" color: {C['text_dim']}; border-color: {C['border']}; }}",
+        )
+        set_css(
+            self.complete_class_btn,
+            f"QPushButton {{"
+            f" color: {C['accent']}; background: {C['accent_light']};"
+            f" border: 1px solid {C['accent']};"
+            f" border-radius: 5px; padding: 0 10px;"
+            f" font-weight: bold;"
+            f" }}"
+            f" QPushButton:hover {{"
+            f" color: {C['btn_primary_text']}; background: {C['accent']};"
+            f" border-color: {C['accent']}; }}",
+        )
+
+    def _active_tab_edit(self) -> _CopyableTextEdit | None:
+        widget = self.tabs.currentWidget()
+        return widget if isinstance(widget, _CopyableTextEdit) else None
+
+    def _sync_actions_bar(self) -> None:
+        lay = self._actions_bar.layout()
+        if lay is not None:
+            lay.activate()
+        self._actions_bar.adjustSize()
+        self._actions_bar.updateGeometry()
+        tab_bar = self.tabs.tabBar()
+        if tab_bar is not None:
+            tab_bar.updateGeometry()
+
+    def set_copy_enabled(self, enabled: bool) -> None:
+        """Enable or disable the one-click Copy button."""
+        self.copy_btn.setEnabled(enabled)
+
+    def _update_copy_enabled(self) -> None:
+        edit = self._active_tab_edit()
+        has_text = bool(edit is not None and edit.toPlainText().strip())
+        self.copy_btn.setEnabled(has_text)
+
+    def _on_tab_changed(self, _index: int) -> None:
+        self._update_copy_enabled()
+
+    def _on_copy_clicked(self) -> None:
+        edit = self._active_tab_edit()
+        if edit is None:
+            return
+        text = edit.toPlainText().translate(
+            _CopyableTextEdit._COPY_TRANSLATIONS
+        )
+        if not text.strip():
+            return
+        app = QApplication.instance()
+        if not isinstance(app, QApplication):
+            return
+        clipboard = app.clipboard()
+        if clipboard is None:
+            return
+        clipboard.setText(text)
+        self.copied_message.emit("Copied analysis to clipboard")
+
+    def set_suggested_segments(self, segments: list[str]) -> None:
+        """Show/hide the Complete class button for suggested additions."""
+        self._suggested_segments = list(segments)
+        if self._suggested_segments:
+            n = len(self._suggested_segments)
+            noun = "segment" if n == 1 else "segments"
+            self.complete_class_btn.setToolTip(
+                f"Add {n} {noun} to form a natural class"
+            )
+            self.complete_class_btn.show()
+        else:
+            self.complete_class_btn.hide()
+            self.complete_class_btn.setToolTip("")
+        self._sync_actions_bar()
 
     def set_html(self, html: str) -> None:
         """Single-blob entry point (validation-error path). Routes the
@@ -222,6 +345,7 @@ class AnalysisPanel(QWidget):
         set_html(self._tab_features, "")
         set_html(self._tab_contrasts, "")
         self._apply_class_state(ClassState.NEUTRAL)
+        self._update_copy_enabled()
 
     def set_sections(
         self,
@@ -248,6 +372,7 @@ class AnalysisPanel(QWidget):
         ):
             self.tabs.setCurrentIndex(self._TAB_CLASS_IDX)
         self._apply_class_state(class_state)
+        self._update_copy_enabled()
 
     def _apply_class_state(self, state: str | ClassState) -> None:
         """Colour the first tab (Class) per the natural-class verdict.
@@ -278,3 +403,5 @@ class AnalysisPanel(QWidget):
         self._apply_class_state(ClassState.NEUTRAL)
         self.tabs.setTabEnabled(self._TAB_CONTRASTS_IDX, True)
         self.tabs.setCurrentIndex(self._TAB_CLASS_IDX)
+        self.set_suggested_segments([])
+        self.copy_btn.setEnabled(False)

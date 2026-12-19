@@ -52,6 +52,13 @@ export const state = {
     // under the vowel chart. Usually empty (vocoids almost always match
     // a class), but carried so they are never silently dropped.
     seg_vocoids: [],
+    // Single-level Undo snapshot saved when Clear / Escape clears a
+    // non-empty selection: { pane: "seg" | "feat", mode,
+    // selected_segments, selected_features }.
+    clear_undo: null,
+    // Suggested completion segments from the most recent SEG-mode
+    // analysis pass; powers the analysis pane's "Complete class" button.
+    last_suggested: [],
 };
 
 // Display label for the vowel group; mirrors the shared

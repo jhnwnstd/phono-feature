@@ -210,23 +210,39 @@
   <section class="panel" id="seg-panel" data-active="true">
     <header class="panel-header">
       <span class="panel-title" id="seg-title">SEGMENTS</span>
+      <input class="panel-filter-input" id="seg-filter-input" type="search"
+             placeholder="Filter…" aria-label="Filter segments"
+             autocomplete="off" spellcheck="false">
       <button class="panel-action-btn" id="seg-filter-btn" type="button"
               aria-haspopup="true" aria-expanded="false"
               aria-label="Show or hide segment classes"
               title="Show or hide segment classes">&#x229F;</button>
-      <button class="panel-clear-btn" id="seg-clear-btn" type="button"
-              aria-label="Clear segment selection">Clear</button>
+      <span class="panel-header-actions">
+        <button class="panel-undo-btn" id="seg-undo-btn" type="button" hidden
+                aria-label="Undo last clear"
+                title="Undo last clear (Ctrl+Z)">Undo</button>
+        <button class="panel-clear-btn" id="seg-clear-btn" type="button"
+                aria-label="Clear segment selection">Clear</button>
+      </span>
     </header>
     <div class="panel-body" id="seg-grid"></div>
   </section>
   <section class="panel" id="feat-panel">
     <header class="panel-header">
       <span class="panel-title" id="feat-title">FEATURES</span>
+      <input class="panel-filter-input" id="feat-filter-input" type="search"
+             placeholder="Filter…" aria-label="Filter features"
+             autocomplete="off" spellcheck="false">
       <button class="panel-action-btn" id="match-mode-btn" type="button" disabled
               aria-label="Allow underspecified matches"
               aria-pressed="false">≈</button>
-      <button class="panel-clear-btn" id="feat-clear-btn" type="button"
-              aria-label="Clear feature query">Clear</button>
+      <span class="panel-header-actions">
+        <button class="panel-undo-btn" id="feat-undo-btn" type="button" hidden
+                aria-label="Undo last clear"
+                title="Undo last clear (Ctrl+Z)">Undo</button>
+        <button class="panel-clear-btn" id="feat-clear-btn" type="button"
+                aria-label="Clear feature query">Clear</button>
+      </span>
     </header>
     <div class="panel-body" id="feat-list"></div>
   </section>
@@ -255,6 +271,14 @@
     <button class="analysis-tab" id="analysis-tab-contrasts"
             type="button" role="tab" aria-controls="analysis-content-contrasts"
             data-tab="contrasts" aria-selected="false">Contrasts</button>
+    <div class="analysis-actions">
+      <button class="analysis-action-btn analysis-complete-btn"
+              id="analysis-complete-btn" type="button" hidden
+              title="Select the segments needed to form a natural class">Complete class</button>
+      <button class="analysis-action-btn" id="analysis-copy-btn"
+              type="button" disabled
+              title="Copy current tab text to clipboard">Copy</button>
+    </div>
   </div>
   <div class="analysis-content-frame">
     <div class="analysis-content" id="analysis-content-class"

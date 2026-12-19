@@ -14,11 +14,18 @@ import {
     _restoreFeatureQueryMarkers,
     activateAnalysisTab,
     activateMode,
+    applyFeatureFilter,
+    completeNaturalClass,
+    getActiveAnalysisPanel,
     hasActiveSelection,
     onFeatureClicked,
     onSegmentClicked,
     refreshAnalysisSpecRowsIfNeeded,
+    restoreClearUndo,
     runAnalysis,
+    saveClearUndo,
+    syncAnalysisActionButtons,
+    syncUndoButtons,
 } from "./analysis.js";
 import { MODE, _formatTpl, emptyFeatureSpec, makeOption } from "./config.js";
 import {
@@ -32,6 +39,7 @@ import {
 import { applyInventoryInfo, loadBundledInventory } from "./inventory.js";
 import { closeDialog, showHelp } from "./measure.js";
 import {
+    applySegmentFilter,
     onClassPopoverChange,
     positionClassPopover,
     relayoutSegments,
@@ -173,6 +181,32 @@ export function wireAnalysisTabs() {
             activateAnalysisTab(name);
         });
     }
+    if (nodes.analysisCompleteBtn) {
+        nodes.analysisCompleteBtn.addEventListener("click", () => {
+            completeNaturalClass();
+        });
+    }
+    if (nodes.analysisCopyBtn) {
+        nodes.analysisCopyBtn.addEventListener("click", () => {
+            const panel = getActiveAnalysisPanel();
+            if (!panel) return;
+            const text = (panel.innerText || panel.textContent || "")
+                .replace(/\u2212/g, "-")
+                .replace(/\r\n/g, "\n")
+                .replace(/\n{3,}/g, "\n\n")
+                .trim();
+            if (!text) return;
+            copyTextToClipboard(
+                text,
+                () => flashStatus(
+                    "Copied analysis to clipboard", STATUS_KIND.success,
+                ),
+                () => flashStatus(
+                    "Could not copy analysis to clipboard", STATUS_KIND.error,
+                ),
+            );
+        });
+    }
 }
 
 export function wireClearButtons() {
@@ -182,16 +216,59 @@ export function wireClearButtons() {
     const wireClear = (btn, mode) =>
         btn.addEventListener("click", (ev) => {
             ev.stopPropagation();
+            saveClearUndo(mode === MODE.SEG_TO_FEAT ? "seg" : "feat");
             clearAll();
+            syncUndoButtons();
             if (state.mode !== mode) {
                 activateMode(mode);
             } else if (state.bridge) {
                 runAnalysis();
+            } else {
+                syncAnalysisActionButtons();
             }
         });
     wireClear(nodes.segClearBtn, MODE.SEG_TO_FEAT);
     wireClear(nodes.featClearBtn, MODE.FEAT_TO_SEG);
+    const wireUndo = (btn) => {
+        if (!btn) return;
+        btn.addEventListener("click", (ev) => {
+            ev.stopPropagation();
+            restoreClearUndo();
+        });
+    };
+    wireUndo(nodes.segUndoBtn);
+    wireUndo(nodes.featUndoBtn);
+    wireUndoShortcut();
     wireEscapeClear();
+}
+
+function _isModalOrInputActive() {
+    if (document.querySelector("dialog[open]")) return true;
+    if (nodes.editorView && !nodes.editorView.hidden) return true;
+    if (nodes.segClassPopover && !nodes.segClassPopover.hidden) return true;
+    const active = document.activeElement;
+    if (
+        active
+        && (active.isContentEditable
+            || active.matches("input, textarea, select"))
+    ) {
+        return true;
+    }
+    return false;
+}
+
+/** Restore the last cleared selection on Ctrl+Z / Cmd+Z in the main
+ *  viewer when no dialog, editor, popover, or form control is active. */
+function wireUndoShortcut() {
+    document.addEventListener("keydown", (ev) => {
+        if (ev.defaultPrevented) return;
+        if (!(ev.ctrlKey || ev.metaKey) || ev.shiftKey || ev.altKey) return;
+        if (ev.key !== "z" && ev.key !== "Z") return;
+        if (_isModalOrInputActive()) return;
+        if (!state.clear_undo) return;
+        ev.preventDefault();
+        restoreClearUndo();
+    });
 }
 
 /** Clear the active selection on Escape in the main viewer, unless a
@@ -200,14 +277,13 @@ export function wireClearButtons() {
 function wireEscapeClear() {
     document.addEventListener("keydown", (ev) => {
         if (ev.key !== "Escape" || ev.defaultPrevented) return;
-        if (document.querySelector("dialog[open]")) return;
-        if (nodes.editorView && !nodes.editorView.hidden) return;
-        if (nodes.segClassPopover && !nodes.segClassPopover.hidden) return;
-        const active = document.activeElement;
-        if (active && active.matches("input, textarea, select")) return;
+        if (_isModalOrInputActive()) return;
         if (!hasActiveSelection()) return;
+        saveClearUndo(state.mode === MODE.SEG_TO_FEAT ? "seg" : "feat");
         clearAll();
+        syncUndoButtons();
         if (state.bridge) runAnalysis();
+        else syncAnalysisActionButtons();
     });
 }
 
@@ -250,6 +326,40 @@ export function wireClassFilter() {
     };
     window.addEventListener("resize", reanchor);
     window.addEventListener("scroll", reanchor, true);
+    wireFilterInputs();
+}
+
+/** Wire the Segments / Features search filter inputs and the ``/``
+ *  shortcut that focuses the active pane's filter input. */
+function wireFilterInputs() {
+    const bind = (input, apply) => {
+        if (!input) return;
+        input.addEventListener("input", apply);
+        input.addEventListener("keydown", (ev) => {
+            if (ev.key !== "Escape") return;
+            ev.preventDefault();
+            ev.stopPropagation();
+            input.value = "";
+            apply();
+            input.blur();
+        });
+    };
+    bind(nodes.segFilterInput, applySegmentFilter);
+    bind(nodes.featFilterInput, applyFeatureFilter);
+
+    document.addEventListener("keydown", (ev) => {
+        if (ev.key !== "/" || ev.defaultPrevented) return;
+        if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
+        if (_isModalOrInputActive()) return;
+        ev.preventDefault();
+        const target = state.mode === MODE.SEG_TO_FEAT
+            ? nodes.segFilterInput
+            : nodes.featFilterInput;
+        if (target) {
+            target.focus();
+            target.select();
+        }
+    });
 }
 
 function clearAll() {
@@ -286,7 +396,7 @@ function clearAll() {
 export function wirePanelClickMode() {
     const wireMode = (panel, mode) =>
         panel.addEventListener("mousedown", (ev) => {
-            if (ev.target.closest("button")) return;
+            if (ev.target.closest("button, input")) return;
             if (ev.button === 2) ev.preventDefault();
             activateMode(mode);
         });
@@ -296,7 +406,7 @@ export function wirePanelClickMode() {
     // suppressed even when the mousedown handler missed (some
     // browsers fire contextmenu without a preceding mousedown).
     const blockEmptyContext = (ev) => {
-        if (ev.target.closest("button")) return;
+        if (ev.target.closest("button, input")) return;
         ev.preventDefault();
     };
     nodes.segPanel.addEventListener("contextmenu", blockEmptyContext);
@@ -334,6 +444,30 @@ export function wireSegmentDelegation() {
     });
 }
 
+function copyTextToClipboard(text, onOk, onFail) {
+    if (navigator.clipboard && window.isSecureContext) {
+        navigator.clipboard.writeText(text).then(onOk, onFail);
+        return;
+    }
+    // Legacy fallback: stage the text in a transient textarea,
+    // select it, exec the copy command, remove the textarea.
+    const stage = document.createElement("textarea");
+    stage.value = text;
+    stage.setAttribute("readonly", "");
+    stage.style.position = "fixed";
+    stage.style.opacity = "0";
+    document.body.appendChild(stage);
+    stage.select();
+    try {
+        const ok = document.execCommand("copy");
+        ok ? onOk() : onFail();
+    } catch {
+        onFail();
+    } finally {
+        stage.remove();
+    }
+}
+
 /** Copy a segment symbol to the OS clipboard with status-bar
  *  feedback. Uses the async Clipboard API where available (HTTPS
  *  + permission grant); falls back to the document.execCommand
@@ -359,27 +493,7 @@ function copySegmentToClipboard(seg) {
         );
     const onFail = () =>
         flashStatus(`Could not copy /${seg}/`, STATUS_KIND.error);
-    if (navigator.clipboard && window.isSecureContext) {
-        navigator.clipboard.writeText(seg).then(onOk, onFail);
-        return;
-    }
-    // Legacy fallback: stage the text in a transient textarea,
-    // select it, exec the copy command, remove the textarea.
-    const stage = document.createElement("textarea");
-    stage.value = seg;
-    stage.setAttribute("readonly", "");
-    stage.style.position = "fixed";
-    stage.style.opacity = "0";
-    document.body.appendChild(stage);
-    stage.select();
-    try {
-        const ok = document.execCommand("copy");
-        ok ? onOk() : onFail();
-    } catch {
-        onFail();
-    } finally {
-        stage.remove();
-    }
+    copyTextToClipboard(seg, onOk, onFail);
 }
 
 export function wireFeatureDelegation() {

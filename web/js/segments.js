@@ -10,7 +10,11 @@
  * made after boot, never module-init reads, so the ES module cycle
  * carries no temporal-dead-zone risk.
  */
-import { hasActiveSelection, runAnalysis } from "./analysis.js";
+import {
+    clearUndoSnapshot,
+    hasActiveSelection,
+    runAnalysis,
+} from "./analysis.js";
 import { STATUS_TEXT } from "./config.js";
 import { callBridge, nodes } from "./infra.js";
 import { _rootCS, detachResizeObserver, parseCSSLength } from "./measure.js";
@@ -139,7 +143,38 @@ export function renderSegmentsWithVisibility() {
         ? null
         : state.seg_vowel_chart;
     renderSegmentGrid(groups, vowelChart);
+    applySegmentFilter();
     updateClassFilterButton();
+}
+
+/** Filter displayed segments by substring match (NFC, case-insensitive)
+ *  against ``btn.dataset.seg``. Consonant groups hide non-matching
+ *  buttons and empty groups; vowel-chart buttons dim in place so the
+ *  trapezoid geometry stays intact. */
+export function applySegmentFilter() {
+    const grid = nodes.segGrid;
+    if (!grid) return;
+    const raw = nodes.segFilterInput ? nodes.segFilterInput.value : "";
+    const query = raw.normalize("NFC").trim().toLowerCase();
+
+    for (const btn of grid.querySelectorAll(".seg-vowels .seg-btn")) {
+        const seg = (btn.dataset.seg || "").normalize("NFC").toLowerCase();
+        const match = !query || seg.includes(query);
+        btn.classList.toggle("is-filtered-out", !match);
+    }
+
+    for (const group of grid.querySelectorAll(".seg-group")) {
+        if (group.closest(".seg-vowels")) continue;
+        let visible = 0;
+        for (const btn of group.querySelectorAll(".seg-btn")) {
+            const seg = (btn.dataset.seg || "").normalize("NFC").toLowerCase();
+            const match = !query || seg.includes(query);
+            btn.hidden = !match;
+            btn.classList.remove("is-filtered-out");
+            if (match) visible += 1;
+        }
+        group.hidden = visible === 0;
+    }
 }
 
 /** Ordered class labels for the filter popover: the consonant groups
@@ -287,6 +322,7 @@ export function onClassPopoverChange(ev) {
             pruned = state.selected_segments.length !== before;
         }
     }
+    if (pruned) clearUndoSnapshot();
     renderSegmentsWithVisibility();
     // Re-run analysis only when there is selection / query state to
     // re-apply to the rebuilt buttons, or a prune just changed the

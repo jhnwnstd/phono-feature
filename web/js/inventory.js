@@ -8,6 +8,7 @@
 import {
     analysisSpecRowsPerCol,
     clearAnalysisTabs,
+    clearUndoSnapshot,
     renderFeaturePanel,
     runAnalysis,
     setAnalysisTabs,
@@ -144,6 +145,10 @@ function _adoptInventoryState(info) {
     state.seg_groups = info.groups;
     state.seg_vowel_chart = info.vowel_chart;
     state.seg_vocoids = info.vocoids || [];
+    state.last_suggested = [];
+    clearUndoSnapshot();
+    if (nodes.segFilterInput) nodes.segFilterInput.value = "";
+    if (nodes.featFilterInput) nodes.featFilterInput.value = "";
     renderSegmentsWithVisibility();
     _adoptFeaturePaneState(info);
 }

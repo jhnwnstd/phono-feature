@@ -15,6 +15,7 @@ import { state } from "./state.js";
 
 
 export function onSegmentClicked(seg) {
+    clearUndoSnapshot();
     activateMode(MODE.SEG_TO_FEAT, { run: false });
     const idx = state.selected_segments.indexOf(seg);
     const wasSelected = idx >= 0;
@@ -61,6 +62,28 @@ export function renderFeaturePanel(featureGroups) {
     }
     for (const c of cols) list.appendChild(c);
     applyFeatureDensity(totalRows);
+    applyFeatureFilter();
+}
+
+/** Filter feature rows by case-insensitive substring match against
+ *  ``row.dataset.feat``, hiding empty feature-group cards. */
+export function applyFeatureFilter() {
+    const list = nodes.featList;
+    if (!list) return;
+    const raw = nodes.featFilterInput ? nodes.featFilterInput.value : "";
+    const query = raw.normalize("NFC").trim().toLowerCase();
+
+    for (const group of list.querySelectorAll(".feat-group")) {
+        let visible = 0;
+        for (const row of group.querySelectorAll(".feat-row")) {
+            const feat = (row.dataset.feat || "")
+                .normalize("NFC").toLowerCase();
+            const match = !query || feat.includes(query);
+            row.hidden = !match;
+            if (match) visible += 1;
+        }
+        group.hidden = visible === 0;
+    }
 }
 
 // Switch the feature pane to compact density when the active-feature
@@ -169,6 +192,7 @@ export function _restoreFeatureQueryMarkers() {
 }
 
 export function onFeatureClicked(feat, polarity) {
+    clearUndoSnapshot();
     activateMode(MODE.FEAT_TO_SEG, { run: false });
     if (state.selected_features[feat] === polarity) {
         delete state.selected_features[feat];
@@ -261,6 +285,8 @@ export function activateMode(mode, { run = true } = {}) {
             }
         }
         _restoreFeatureQueryMarkers();
+        state.last_suggested = [];
+        syncAnalysisActionButtons();
     }
 
     // Bypass debounce on mode switch (paint the new state
@@ -371,6 +397,9 @@ function _runAnalysis(token, bridgeFn, arg, applyFeatureRows, ...extra) {
         return;
     }
     if (token !== state.analysis_token) return;
+    state.last_suggested = applyFeatureRows && Array.isArray(result.suggested)
+        ? result.suggested.slice()
+        : [];
     setAnalysisTabs(result.analysis_tabs);
     _applySegmentStateMap(
         result.segment_states, result.default_segment_state,
@@ -488,6 +517,7 @@ export function setAnalysisTabs(tabs) {
         activateAnalysisTab("class");
     }
     nodes.analysisTabClass.dataset.classState = tabs.class_state || "neutral";
+    syncAnalysisActionButtons();
 }
 
 // Canonical full-reset sink for the analysis pane. Any new display
@@ -500,6 +530,7 @@ export function clearAnalysisTabs() {
     nodes.analysisTabContrasts.removeAttribute("aria-disabled");
     nodes.analysisTabClass.dataset.classState = "neutral";
     state.lastAnalysisHtml = {};
+    state.last_suggested = [];
     activateAnalysisTab("class");
 }
 
@@ -520,4 +551,127 @@ export function activateAnalysisTab(name) {
         btn.setAttribute("aria-selected", active ? "true" : "false");
         panel.hidden = !active;
     }
+    syncAnalysisActionButtons();
+}
+
+/** Return the currently selected analysis tab panel element. */
+export function getActiveAnalysisPanel() {
+    const pairs = [
+        [nodes.analysisTabClass, nodes.analysisContentClass],
+        [nodes.analysisTabFeatures, nodes.analysisContentFeatures],
+        [nodes.analysisTabContrasts, nodes.analysisContentContrasts],
+    ];
+    for (const [tab, panel] of pairs) {
+        if (tab && tab.getAttribute("aria-selected") === "true") return panel;
+    }
+    return nodes.analysisContentClass;
+}
+
+/** Sync the analysis pane's Complete class and Copy buttons. */
+export function syncAnalysisActionButtons() {
+    if (nodes.analysisCompleteBtn) {
+        const count = state.mode === MODE.SEG_TO_FEAT
+            ? (state.last_suggested || []).length
+            : 0;
+        nodes.analysisCompleteBtn.hidden = count === 0;
+        if (count > 0) {
+            const word = count === 1 ? "segment" : "segments";
+            nodes.analysisCompleteBtn.title =
+                `Add ${count} ${word} to form a natural class`;
+        } else {
+            nodes.analysisCompleteBtn.title =
+                "Select the segments needed to form a natural class";
+        }
+    }
+    if (nodes.analysisCopyBtn) {
+        const panel = getActiveAnalysisPanel();
+        const text = panel
+            ? (panel.innerText || panel.textContent || "").trim()
+            : "";
+        nodes.analysisCopyBtn.disabled = !hasActiveSelection() || !text;
+    }
+}
+
+/** Save a single-level Undo snapshot before Clear / Escape wipes a
+ *  non-empty selection. */
+export function saveClearUndo(pane) {
+    if (!hasActiveSelection()) return;
+    state.clear_undo = {
+        pane,
+        mode: state.mode,
+        selected_segments: state.selected_segments.slice(),
+        selected_features: cloneFeatureSpec(state.selected_features),
+    };
+}
+
+export function clearUndoSnapshot() {
+    if (state.clear_undo === null) return;
+    state.clear_undo = null;
+    syncUndoButtons();
+}
+
+export function syncUndoButtons() {
+    const snap = state.clear_undo;
+    if (nodes.segUndoBtn) {
+        nodes.segUndoBtn.hidden = !snap || snap.pane !== "seg";
+    }
+    if (nodes.featUndoBtn) {
+        nodes.featUndoBtn.hidden = !snap || snap.pane !== "feat";
+    }
+}
+
+/** Restore the selection and mode captured before the last Clear. */
+export function restoreClearUndo() {
+    const snap = state.clear_undo;
+    if (!snap) return;
+    state.clear_undo = null;
+    syncUndoButtons();
+
+    state.mode = snap.mode;
+    const isS2F = snap.mode === MODE.SEG_TO_FEAT;
+    nodes.segPanel.dataset.active = isS2F ? "true" : "false";
+    nodes.featPanel.dataset.active = isS2F ? "false" : "true";
+
+    state.selected_segments = snap.selected_segments.slice();
+    state.selected_features = cloneFeatureSpec(snap.selected_features);
+    state.saved_seg_state = [];
+    state.saved_feat_state = emptyFeatureSpec();
+    state.last_suggested = [];
+
+    if (isS2F) {
+        const selectedSet = new Set(state.selected_segments);
+        _applySegmentStates(
+            (seg) => (selectedSet.has(seg) ? "selected" : "default"),
+        );
+    } else if (!state.bridge || !Object.keys(state.selected_features).length) {
+        _applySegmentStates(() => "default");
+    }
+    _applyFeatureRowStates();
+    _restoreFeatureQueryMarkers();
+
+    if (state.bridge) runAnalysis();
+    else syncAnalysisActionButtons();
+    relayoutSegments();
+}
+
+/** Append any missing suggested completion segments and re-analyze. */
+export function completeNaturalClass() {
+    if (state.mode !== MODE.SEG_TO_FEAT) return;
+    const additions = state.last_suggested || [];
+    if (!additions.length) return;
+    clearUndoSnapshot();
+    const existing = new Set(state.selected_segments);
+    let changed = false;
+    for (const seg of additions) {
+        if (!existing.has(seg)) {
+            state.selected_segments.push(seg);
+            existing.add(seg);
+            changed = true;
+        }
+    }
+    if (!changed) return;
+    _applySegmentStates(
+        (seg) => (existing.has(seg) ? "selected" : "default"),
+    );
+    runAnalysis();
 }

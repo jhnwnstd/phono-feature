@@ -9,6 +9,7 @@ PyQt6 GUI for the Segment & Feature Engine.
 from __future__ import annotations
 
 import os
+import unicodedata
 from collections import defaultdict
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
@@ -28,6 +29,7 @@ from PyQt6.QtGui import (
     QColor,
     QFont,
     QFontMetrics,
+    QKeyEvent,
     QMoveEvent,
     QPalette,
     QResizeEvent,
@@ -39,6 +41,7 @@ from PyQt6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QMainWindow,
     QMenu,
     QPushButton,
@@ -166,6 +169,21 @@ _TOGGLE_BTN_SIZE = 32
 # Clear buttons inside the seg / feat pane headers; smaller than
 # toolbar so the header row stays compact.
 _CLEAR_BTN_H = 26
+_FILTER_MIN_W = 64
+_FILTER_MAX_W = 120
+
+
+class _FilterLineEdit(QLineEdit):
+    """Compact filter input where Escape clears text and unfocuses."""
+
+    def keyPressEvent(self, a0: QKeyEvent | None) -> None:
+        if a0 is not None and a0.key() == Qt.Key.Key_Escape:
+            if self.text():
+                self.clear()
+            self.clearFocus()
+            a0.accept()
+            return
+        super().keyPressEvent(a0)
 
 
 class MainWindow(QMainWindow):
@@ -218,6 +236,8 @@ class MainWindow(QMainWindow):
         # Depth counter so nested ``_batched_updates`` scopes share one
         # setUpdatesEnabled(False/True) pair.
         self._batched_depth: int = 0
+        # Single-level undo snapshot for Clear: (mode, segs, feats).
+        self._clear_undo: tuple[Mode, list[str], dict[str, str]] | None = None
         # Geometry / splitter policy lives in a controller built in
         # _build_central once the splitter widgets exist. Holds the
         # anchor_pos, programmatic_geom flag, and the sizing rules
@@ -505,6 +525,10 @@ class MainWindow(QMainWindow):
         splitter.setStretchFactor(0, 1)
         splitter.setStretchFactor(1, 0)
         self.analysis = AnalysisPanel(central)
+        self.analysis.copied_message.connect(self._on_analysis_copied)
+        self.analysis.complete_class_requested.connect(
+            self._on_complete_class_requested
+        )
         self._vsplit = _ThemedSplitter(Qt.Orientation.Vertical, central)
         self._vsplit.addWidget(splitter)
         self._vsplit.addWidget(self.analysis)
@@ -620,6 +644,24 @@ class MainWindow(QMainWindow):
         self.clear_seg_btn.clicked.connect(
             lambda: self._clear_then_activate(Mode.SEG_TO_FEAT)
         )
+        self.undo_seg_btn = QPushButton("Undo", container)
+        self.undo_seg_btn.setFixedHeight(_CLEAR_BTN_H)
+        self.undo_seg_btn.setFont(QFont("Noto Sans", 9))
+        set_css(self.undo_seg_btn, ThemeController.undo_btn_style())
+        self.undo_seg_btn.setAccessibleName("Undo last clear")
+        self.undo_seg_btn.setToolTip("Restore the selection before Clear")
+        self.undo_seg_btn.clicked.connect(self._undo_clear)
+        self.undo_seg_btn.hide()
+        self.seg_filter_input = _FilterLineEdit(container)
+        self.seg_filter_input.setPlaceholderText("Filter...")
+        self.seg_filter_input.setClearButtonEnabled(True)
+        self.seg_filter_input.setAccessibleName("Filter segments")
+        self.seg_filter_input.setFixedHeight(_CLEAR_BTN_H)
+        self.seg_filter_input.setMinimumWidth(_FILTER_MIN_W)
+        self.seg_filter_input.setMaximumWidth(_FILTER_MAX_W)
+        self.seg_filter_input.setFont(QFont("Noto Sans", 9))
+        set_css(self.seg_filter_input, ThemeController.filter_input_style())
+        self.seg_filter_input.textChanged.connect(self._on_seg_filter_changed)
         # Class-visibility filter. A single header button (not a +/-
         # per class label) opens a checkable menu of the loaded
         # inventory's classes so the user can hide ones they are not
@@ -636,7 +678,9 @@ class MainWindow(QMainWindow):
         self.seg_filter_btn.clicked.connect(self._open_class_filter_menu)
         header.addWidget(self._seg_title)
         header.addStretch()
+        header.addWidget(self.seg_filter_input)
         header.addWidget(self.seg_filter_btn)
+        header.addWidget(self.undo_seg_btn)
         header.addWidget(self.clear_seg_btn)
         vlay.addLayout(header)
         self._seg_scroll = QScrollArea(container)
@@ -814,6 +858,26 @@ class MainWindow(QMainWindow):
         self.clear_feat_btn.clicked.connect(
             lambda: self._clear_then_activate(Mode.FEAT_TO_SEG)
         )
+        self.undo_feat_btn = QPushButton("Undo", container)
+        self.undo_feat_btn.setFixedHeight(_CLEAR_BTN_H)
+        self.undo_feat_btn.setFont(QFont("Noto Sans", 9))
+        set_css(self.undo_feat_btn, ThemeController.undo_btn_style())
+        self.undo_feat_btn.setAccessibleName("Undo last clear")
+        self.undo_feat_btn.setToolTip("Restore the selection before Clear")
+        self.undo_feat_btn.clicked.connect(self._undo_clear)
+        self.undo_feat_btn.hide()
+        self.feat_filter_input = _FilterLineEdit(container)
+        self.feat_filter_input.setPlaceholderText("Filter...")
+        self.feat_filter_input.setClearButtonEnabled(True)
+        self.feat_filter_input.setAccessibleName("Filter features")
+        self.feat_filter_input.setFixedHeight(_CLEAR_BTN_H)
+        self.feat_filter_input.setMinimumWidth(_FILTER_MIN_W)
+        self.feat_filter_input.setMaximumWidth(_FILTER_MAX_W)
+        self.feat_filter_input.setFont(QFont("Noto Sans", 9))
+        set_css(self.feat_filter_input, ThemeController.filter_input_style())
+        self.feat_filter_input.textChanged.connect(
+            self._on_feat_filter_changed
+        )
         header.addWidget(self._feat_title)
         # Wildcard toggle sits adjacent to the FEATURES label so the
         # natural-class-policy control reads as part of the panel's
@@ -821,6 +885,8 @@ class MainWindow(QMainWindow):
         # button to the far right.
         header.addWidget(self._match_mode_btn)
         header.addStretch()
+        header.addWidget(self.feat_filter_input)
+        header.addWidget(self.undo_feat_btn)
         header.addWidget(self.clear_feat_btn)
         vlay.addLayout(header)
         self._apply_match_mode_btn()
@@ -1139,6 +1205,13 @@ class MainWindow(QMainWindow):
         one event-loop tick so pending paints drain before we resize.
         """
         self._mode_ctrl.reset_saved_state()
+        self._clear_undo_reset()
+        # Reset panel filters on inventory load so stale queries from
+        # the previous inventory never hide new segments or features.
+        for filt in (self.seg_filter_input, self.feat_filter_input):
+            filt.blockSignals(True)
+            filt.clear()
+            filt.blockSignals(False)
         # Status-bar "Source" affordance: the session classified it from
         # ``metadata.source`` during load_inventory (URL/DOI link, plain
         # citation, or none). Read it rather than reclassify.
@@ -1414,6 +1487,7 @@ class MainWindow(QMainWindow):
         # forced them there); without re-running the analysis they would
         # render neutral instead of their MATCHED/UNMATCHED/SUGGESTED
         # state until the next unrelated interaction.
+        self._apply_seg_filter()
         self._mode_ctrl.refresh_analysis()
 
     @staticmethod
@@ -1564,6 +1638,7 @@ class MainWindow(QMainWindow):
         )
         self._refresh_other_card(unknown_active)
         self._redistribute_feature_cards(active_feature_set)
+        self._apply_feat_filter()
 
     def _refresh_other_card(self, unknown_active: list[str]) -> None:
         """Rebuild the dynamic "Other" card for inventory-specific
@@ -1800,6 +1875,7 @@ class MainWindow(QMainWindow):
         for btn in instances:
             btn.setChecked(checked)
             btn.set_state(target)
+        self._clear_undo_reset()
         self._session.toggle_segment(segment, checked)
         self._debounce.start()
 
@@ -1841,6 +1917,7 @@ class MainWindow(QMainWindow):
     def _on_feature_changed(self, feature: str, value: str) -> None:
         if self._mode_ctrl.mode != Mode.FEAT_TO_SEG:
             return
+        self._clear_undo_reset()
         self._session.set_feature(feature, value)
         self._debounce.start()
 
@@ -1963,6 +2040,7 @@ class MainWindow(QMainWindow):
             seg_state = seg_states.get(seg, seg_default)
             for btn in btns:
                 btn.set_state(seg_state)
+        self.analysis.set_suggested_segments(summary["suggested"])
         self._apply_analysis_tabs(summary["analysis_tabs"])
 
     def _update_feat_to_seg(self) -> None:
@@ -1984,7 +2062,111 @@ class MainWindow(QMainWindow):
             state = seg_states.get(seg, seg_default)
             for btn in btns:
                 btn.set_state(state)
+        self.analysis.set_suggested_segments([])
         self._apply_analysis_tabs(summary["analysis_tabs"])
+
+    def _on_analysis_copied(self, message: str) -> None:
+        self.status.showMessage(message, 2500)
+
+    def _on_complete_class_requested(self) -> None:
+        """Append any suggested segments to form a natural class."""
+        if not self.engine or self._mode_ctrl.mode != Mode.SEG_TO_FEAT:
+            return
+        suggested = list(self.analysis._suggested_segments)
+        if not suggested:
+            return
+        self._clear_undo_reset()
+        added = False
+        for seg in suggested:
+            if seg not in self._selected_segments:
+                self._session.toggle_segment(seg, True)
+                added = True
+            for btn in self._seg_buttons.get(seg, []):
+                btn.setChecked(True)
+                btn.set_state(SegmentState.SELECTED)
+        if added:
+            self._debounce.stop()
+            with self._batched_updates():
+                self._update_seg_to_feat()
+
+    def _on_seg_filter_changed(self, _text: str = "") -> None:
+        self._apply_seg_filter()
+
+    def _apply_seg_filter(self) -> None:
+        """Filter consonant grid buttons and group headers by glyph."""
+        query = (
+            unicodedata.normalize("NFC", self.seg_filter_input.text())
+            .strip()
+            .casefold()
+        )
+        grid = self.seg_grid_widget
+        groups_items = list(grid._groups.items())
+        headers = grid._headers
+        buttons = grid._buttons
+        if not query:
+            for hdr in headers:
+                hdr.setVisible(True)
+            for btn in buttons.values():
+                btn.setVisible(True)
+            return
+        for idx, (manner, segs) in enumerate(groups_items):
+            any_match = False
+            for seg in segs:
+                matches = query in unicodedata.normalize("NFC", seg).casefold()
+                seg_btn = buttons.get((manner, seg))
+                if seg_btn is not None:
+                    seg_btn.setVisible(matches)
+                if matches:
+                    any_match = True
+            if idx < len(headers):
+                headers[idx].setVisible(any_match)
+
+    def _on_feat_filter_changed(self, _text: str = "") -> None:
+        self._apply_feat_filter()
+
+    def _apply_feat_filter(self) -> None:
+        """Filter feature rows and group cards by feature name."""
+        query = self.feat_filter_input.text().strip().casefold()
+        cards: list[tuple[QFrame, list[str]]] = list(self._feat_cards)
+        if self._other_card is not None:
+            other_feats = [
+                f for f in self._feat_rows if f not in self._feat_row_pool
+            ]
+            cards.append((self._other_card, other_feats))
+        for card, feats in cards:
+            any_visible = False
+            for feat in feats:
+                row = self._feat_rows.get(feat)
+                if row is None:
+                    continue
+                matches = not query or query in feat.casefold()
+                row.setVisible(matches)
+                if matches:
+                    any_visible = True
+            card.setVisible(any_visible)
+
+    def _clear_undo_reset(self) -> None:
+        self._clear_undo = None
+        self.undo_seg_btn.hide()
+        self.undo_feat_btn.hide()
+
+    def _undo_clear(self) -> None:
+        """Restore the exact mode and selection captured before Clear."""
+        snapshot = self._clear_undo
+        if snapshot is None:
+            return
+        self._clear_undo_reset()
+        self._debounce.stop()
+        saved_mode, saved_segs, saved_feats = snapshot
+        self._mode_ctrl.mode = saved_mode
+        self._mode_ctrl.saved_seg_state = list(saved_segs)
+        self._mode_ctrl.saved_feat_state = dict(saved_feats)
+        with self._batched_updates():
+            self._mode_ctrl.apply_panel_chrome()
+            self._mode_ctrl.apply_row_interactivity()
+            self._mode_ctrl.restore_segment_selection()
+            self._mode_ctrl.restore_feature_selection()
+        self._run_pending_update()
 
     def _apply_analysis_tabs(self, tabs: AnalysisTabsPayload) -> None:
         """Unpack ``analysis_tabs`` into ``AnalysisPanel.set_sections``.
@@ -2011,13 +2193,16 @@ class MainWindow(QMainWindow):
         refresh on a mode change; the same-mode branch refreshes
         directly.
         """
-        self._reset_both_sides(silent=False)
+        pane = "seg" if mode == Mode.SEG_TO_FEAT else "feat"
+        self._reset_both_sides(silent=False, pane=pane)
         if self._mode_ctrl.mode != mode:
             self._set_mode(mode)
         else:
             self._mode_ctrl.refresh_analysis()
 
-    def _reset_both_sides(self, silent: bool = False) -> None:
+    def _reset_both_sides(
+        self, silent: bool = False, pane: str | None = None
+    ) -> None:
         """Reset segments and features to their neutral state. Shared
         implementation behind both Clear buttons. "Clear means clear":
         the two panes are wired together, so each Clear wipes both.
@@ -2028,6 +2213,28 @@ class MainWindow(QMainWindow):
         state through the normal view-model pipeline, which is what
         produces the default placeholder text.
         """
+        if not silent:
+            has_state = bool(
+                self._selected_segments
+                or self._selected_features
+                or self._mode_ctrl.saved_seg_state
+                or self._mode_ctrl.saved_feat_state
+            )
+            if has_state:
+                self._clear_undo = (
+                    self._mode_ctrl.mode,
+                    list(self._selected_segments),
+                    dict(self._selected_features),
+                )
+                target_pane = pane or (
+                    "seg"
+                    if self._mode_ctrl.mode == Mode.SEG_TO_FEAT
+                    else "feat"
+                )
+                self.undo_seg_btn.setVisible(target_pane == "seg")
+                self.undo_feat_btn.setVisible(target_pane == "feat")
+            else:
+                self._clear_undo_reset()
         self._session.reset_selection()
         for btns in self._seg_buttons.values():
             for btn in btns:
