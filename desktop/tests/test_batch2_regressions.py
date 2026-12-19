@@ -7,10 +7,12 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 from PyQt6.QtCore import QSettings
 from PyQt6.QtWidgets import QApplication
 
 from phonology_features._settings import SettingsKey, write_setting
+from phonology_features.gui import main_window as mw_mod
 from phonology_features.gui.main_window import MainWindow, Mode
 from phonology_features.gui.widgets import SegmentState
 from phonology_shared.chart.consonants import VOWEL_GROUP_NAME
@@ -119,22 +121,22 @@ def test_undo_preserves_exact_selection_order(window: MainWindow) -> None:
 
 
 def test_fresh_install_fits_vsplit_after_show(
-    qapp: QApplication, tmp_path: Path
+    qapp: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Fresh launch must defer vsplit sizing until visible so the initial
     analysis pane height matches the laid-out window instead of pre-show
     default geometry.
     """
-    settings_dir = tmp_path / "fresh_settings"
-    settings_dir.mkdir()
-    QSettings.setDefaultFormat(QSettings.Format.IniFormat)
-    for fmt in (QSettings.Format.NativeFormat, QSettings.Format.IniFormat):
-        QSettings.setPath(fmt, QSettings.Scope.UserScope, str(settings_dir))
+    ini_path = tmp_path / "fresh.ini"
+    monkeypatch.setattr(
+        mw_mod,
+        "QSettings",
+        lambda *_args, **_kwargs: QSettings(
+            str(ini_path), QSettings.Format.IniFormat
+        ),
+    )
 
     w = MainWindow(startup_path=str(_INVENTORIES / "hayes_features.json"))
-    # Pre-show QSplitter.sizes() is platform-dependent (macOS/Windows report
-    # [15, 15] for an unshown widget); assert the real invariant: no saved
-    # splitter state exists before show and post-show fit sizes the pane.
     assert not w._geom.has_saved_splitter
 
     w.resize(1536, 1080)
@@ -150,18 +152,19 @@ def test_fresh_install_fits_vsplit_after_show(
 
 
 def test_close_before_show_does_not_persist_splitter_state(
-    qapp: QApplication, tmp_path: Path
+    qapp: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Closing a window that was never shown must not persist seed splitters."""
-    settings_dir = tmp_path / "unshown_settings"
-    settings_dir.mkdir()
-    QSettings.setDefaultFormat(QSettings.Format.IniFormat)
-    for fmt in (QSettings.Format.NativeFormat, QSettings.Format.IniFormat):
-        QSettings.setPath(fmt, QSettings.Scope.UserScope, str(settings_dir))
+    ini_path = tmp_path / "unshown.ini"
+    monkeypatch.setattr(
+        mw_mod,
+        "QSettings",
+        lambda *_args, **_kwargs: QSettings(
+            str(ini_path), QSettings.Format.IniFormat
+        ),
+    )
 
     w = MainWindow(startup_path=str(_INVENTORIES / "hayes_features.json"))
-    w._settings.remove(str(SettingsKey.HSPLIT_STATE))
-    w._settings.remove(str(SettingsKey.VSPLIT_STATE))
     w.close()
 
     assert w._settings.value(str(SettingsKey.VSPLIT_STATE)) is None
