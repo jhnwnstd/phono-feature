@@ -403,11 +403,27 @@ export function analysisSpecRowsPerCol() {
     return Math.max(ANALYSIS_MIN_SPEC_ROWS, Math.floor(avail / (line + 2)));
 }
 
+let _lastSpecRowsPerCol = null;
+
 function runSegToFeat(token) {
+    const rowsPerCol = analysisSpecRowsPerCol();
+    _lastSpecRowsPerCol = rowsPerCol;
     _runAnalysis(
         token, "analyze_segments", state.selected_segments, true,
-        analysisSpecRowsPerCol(),
+        rowsPerCol,
     );
+}
+
+/** Re-run SEG-mode analysis if the analysis pane's measured row
+ *  capacity changed since the last ``runSegToFeat`` pass, so the
+ *  column-major minimal-spec table stays filled after a resize. */
+export function refreshAnalysisSpecRowsIfNeeded() {
+    if (!state.bridge) return;
+    if (state.mode !== MODE.SEG_TO_FEAT) return;
+    if (!state.selected_segments.length) return;
+    if (analysisSpecRowsPerCol() !== _lastSpecRowsPerCol) {
+        runAnalysis();
+    }
 }
 
 function runFeatToSeg(token) {

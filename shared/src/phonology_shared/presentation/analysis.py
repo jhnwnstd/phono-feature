@@ -536,6 +536,14 @@ def _render_shared_features(common: dict[str, str]) -> str:
     return f"<p><b>Shared features:</b></p><p>{chips}</p>"
 
 
+def _render_feature_distance(dist: int) -> str:
+    """Compact one-line feature-distance readout for segment pairs."""
+    text = f"Feature distance: {dist} {_plural(dist, 'feature')}"
+    if dist == 0:
+        text += " (identical)"
+    return f"<p><span style='color:{C['text_dim']}'>{text}</span></p>"
+
+
 def _render_contrast_section(
     engine: FeatureEngine,
     segs: list[str],
@@ -543,6 +551,9 @@ def _render_contrast_section(
     underspec: dict[str, dict[str, list[str]]],
 ) -> str:
     """Contrastive-features tables, or a one-line "none" reason.
+
+    For a two-segment selection, leads with the pairwise feature
+    distance from :py:meth:`FeatureEngine.segment_distance`.
 
     Emits up to two blocks. "Contrasting features:" holds features
     whose selection reaches BOTH polarities (``EXPLICIT_CONFLICT`` /
@@ -555,6 +566,11 @@ def _render_contrast_section(
     Rendered as tables so feature names left-align in a fixed column
     and the +/-/0 buckets stack vertically across rows.
     """
+    distance_html = (
+        _render_feature_distance(engine.segment_distance(segs[0], segs[1]))
+        if len(segs) == 2
+        else ""
+    )
     blocks: list[str] = []
     if contrastive:
         body = "".join(
@@ -579,7 +595,7 @@ def _render_contrast_section(
             + "</table>"
         )
     if blocks:
-        return "".join(blocks)
+        return distance_html + "".join(blocks)
 
     # Both blocks empty. Distinguish "actually identical" from
     # "only differ in unspecified features" for a helpful hint.
@@ -602,7 +618,10 @@ def _render_contrast_section(
         if has_underspec_diff
         else "none (featurally identical)"
     )
-    return f"<p><b>Contrasting features:</b> {_muted_italic_span(reason)}</p>"
+    return (
+        distance_html
+        + f"<p><b>Contrasting features:</b> {_muted_italic_span(reason)}</p>"
+    )
 
 
 # Pre-built cell styles to avoid reconstructing identical CSS in
@@ -792,14 +811,32 @@ def render_class_tab_feat(
     return _with_mode_badge(body, mode)
 
 
+def _render_nearest_segments(
+    nearest: Sequence[tuple[str, int]],
+) -> str:
+    """Compact muted line of nearest inventory neighbours and their
+    feature distances, or ``""`` when ``nearest`` is empty."""
+    if not nearest:
+        return ""
+    items = " ".join(
+        f"{_segment_chip(other)}&nbsp;"
+        f"<span style='color:{C['text_dim']}'>({dist})</span>"
+        for other, dist in nearest
+    )
+    return (
+        f"<p><span style='color:{C['text_dim']}'>Nearest:</span> {items}</p>"
+    )
+
+
 def render_features_tab_seg(
     engine: FeatureEngine,
     segs: list[str],
     common: dict[str, str],
 ) -> str:
     """Features tab content for SEG mode. It shows the full feature
-    bundle for a single segment, or the shared features (intersection)
-    for a multi-segment selection.
+    bundle (plus nearest inventory neighbours when available) for a
+    single segment, or the shared features (intersection) for a
+    multi-segment selection.
 
     ``common`` is only consumed on the multi-segment path (routed to
     :py:func:`_render_shared_features`); the single-segment path
@@ -848,10 +885,14 @@ def render_features_tab_seg(
             )
             for feature in minus_feats
         )
+        nearest_html = _render_nearest_segments(
+            engine.find_nearest_segments(seg, n=5)
+        )
         return (
             f"<p><b>Feature bundle for /{html.escape(seg)}/:</b></p>"
             f"<p>{plus_tags}</p>"
             f"<p>{minus_tags}</p>"
+            f"{nearest_html}"
         )
     return _render_shared_features(common)
 

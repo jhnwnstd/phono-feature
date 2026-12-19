@@ -14,8 +14,10 @@ import {
     _restoreFeatureQueryMarkers,
     activateAnalysisTab,
     activateMode,
+    hasActiveSelection,
     onFeatureClicked,
     onSegmentClicked,
+    refreshAnalysisSpecRowsIfNeeded,
     runAnalysis,
 } from "./analysis.js";
 import { MODE, _formatTpl, emptyFeatureSpec, makeOption } from "./config.js";
@@ -189,6 +191,24 @@ export function wireClearButtons() {
         });
     wireClear(nodes.segClearBtn, MODE.SEG_TO_FEAT);
     wireClear(nodes.featClearBtn, MODE.FEAT_TO_SEG);
+    wireEscapeClear();
+}
+
+/** Clear the active selection on Escape in the main viewer, unless a
+ *  dialog, editor, or class popover is open or focus is in a form
+ *  control. */
+function wireEscapeClear() {
+    document.addEventListener("keydown", (ev) => {
+        if (ev.key !== "Escape" || ev.defaultPrevented) return;
+        if (document.querySelector("dialog[open]")) return;
+        if (nodes.editorView && !nodes.editorView.hidden) return;
+        if (nodes.segClassPopover && !nodes.segClassPopover.hidden) return;
+        const active = document.activeElement;
+        if (active && active.matches("input, textarea, select")) return;
+        if (!hasActiveSelection()) return;
+        clearAll();
+        if (state.bridge) runAnalysis();
+    });
 }
 
 /** Wire the segment-class visibility popover: the header filter button
@@ -218,6 +238,7 @@ export function wireClassFilter() {
     );
     document.addEventListener("keydown", (ev) => {
         if (ev.key === "Escape" && !nodes.segClassPopover.hidden) {
+            ev.preventDefault();
             toggleClassPopover(false);
             nodes.segFilterBtn.focus();
         }
@@ -373,6 +394,138 @@ export function wireFeatureDelegation() {
 }
 
 const SPILLOVER_RESIZE_DEBOUNCE_MS = 80;
+const ANALYSIS_HEIGHT_KEY = "analysis_height_px";
+const ANALYSIS_KEY_STEP_PX = 16;
+
+function _readStoredAnalysisHeight() {
+    try {
+        const raw = localStorage.getItem(ANALYSIS_HEIGHT_KEY);
+        if (raw === null) return null;
+        const n = parseInt(raw, 10);
+        return Number.isFinite(n) && n > 0 ? n : null;
+    } catch (e) {
+        console.warn(`localStorage read failed for ${ANALYSIS_HEIGHT_KEY}:`, e);
+        return null;
+    }
+}
+
+function _writeStoredAnalysisHeight(px) {
+    try {
+        if (px === null) localStorage.removeItem(ANALYSIS_HEIGHT_KEY);
+        else localStorage.setItem(ANALYSIS_HEIGHT_KEY, String(Math.round(px)));
+    } catch (e) {
+        console.warn(`localStorage write failed for ${ANALYSIS_HEIGHT_KEY}:`, e);
+    }
+}
+
+/** Wire the horizontal drag handle above ``.analysis`` for vertical
+ *  resizing: pointer capture drag, ArrowUp/ArrowDown keyboard control,
+ *  double-click reset, clamped to ``[--min-analysis-h, 60vh]`` and
+ *  persisted under ``analysis_height_px``. */
+function wireAnalysisResizer() {
+    const handle = nodes.analysisResizer;
+    const pane = nodes.analysisPane;
+    if (!handle || !pane) return;
+
+    const bounds = () => {
+        const minH = parseFloat(getComputedStyle(pane).minHeight) || 220;
+        const maxH = Math.max(minH, Math.floor(window.innerHeight * 0.6));
+        return [Math.round(minH), maxH];
+    };
+    const clamp = (px) => {
+        const [minH, maxH] = bounds();
+        return Math.max(minH, Math.min(maxH, Math.round(px)));
+    };
+    const syncAria = () => {
+        const [minH, maxH] = bounds();
+        const cur = Math.round(pane.getBoundingClientRect().height) || minH;
+        handle.setAttribute("aria-valuemin", String(minH));
+        handle.setAttribute("aria-valuemax", String(maxH));
+        handle.setAttribute("aria-valuenow", String(cur));
+    };
+    const applyHeight = (px) => {
+        const clamped = clamp(px);
+        pane.style.setProperty("--analysis-h", `${clamped}px`);
+        syncAria();
+        return clamped;
+    };
+    const notifyLayout = () => {
+        relayoutSegments();
+        refreshAnalysisSpecRowsIfNeeded();
+    };
+
+    const stored = _readStoredAnalysisHeight();
+    if (stored !== null) applyHeight(stored);
+    else syncAria();
+
+    let dragging = false;
+    let dragStartY = 0;
+    let dragStartH = 0;
+
+    handle.addEventListener("pointerdown", (ev) => {
+        if (ev.button !== 0 && ev.pointerType === "mouse") return;
+        ev.preventDefault();
+        dragging = true;
+        dragStartY = ev.clientY;
+        dragStartH = pane.getBoundingClientRect().height;
+        handle.dataset.dragging = "true";
+        try {
+            handle.setPointerCapture(ev.pointerId);
+        } catch {
+            /* pointer may already be released */
+        }
+        handle.focus({ preventScroll: true });
+    });
+
+    handle.addEventListener("pointermove", (ev) => {
+        if (!dragging) return;
+        applyHeight(dragStartH + (dragStartY - ev.clientY));
+    });
+
+    const endDrag = (ev) => {
+        if (!dragging) return;
+        dragging = false;
+        delete handle.dataset.dragging;
+        if (
+            ev
+            && typeof handle.hasPointerCapture === "function"
+            && handle.hasPointerCapture(ev.pointerId)
+        ) {
+            try {
+                handle.releasePointerCapture(ev.pointerId);
+            } catch {
+                /* already released */
+            }
+        }
+        _writeStoredAnalysisHeight(clamp(pane.getBoundingClientRect().height));
+        syncAria();
+        notifyLayout();
+    };
+    handle.addEventListener("pointerup", endDrag);
+    handle.addEventListener("pointercancel", endDrag);
+
+    handle.addEventListener("dblclick", (ev) => {
+        ev.preventDefault();
+        pane.style.removeProperty("--analysis-h");
+        _writeStoredAnalysisHeight(null);
+        syncAria();
+        notifyLayout();
+    });
+
+    handle.addEventListener("keydown", (ev) => {
+        if (ev.key !== "ArrowUp" && ev.key !== "ArrowDown") return;
+        ev.preventDefault();
+        const step = ev.shiftKey
+            ? ANALYSIS_KEY_STEP_PX * 3
+            : ANALYSIS_KEY_STEP_PX;
+        const delta = ev.key === "ArrowUp" ? step : -step;
+        const clamped = applyHeight(pane.getBoundingClientRect().height + delta);
+        _writeStoredAnalysisHeight(clamped);
+        notifyLayout();
+    });
+
+    window.addEventListener("resize", syncAria);
+}
 
 /** Re-run the per-group column pass + spillover rebalance on
  *  viewport resize. Debounced so a window drag doesn't trigger
@@ -394,12 +547,17 @@ export function wireSegmentSpilloverResize() {
         timer = setTimeout(() => {
             timer = 0;
             relayoutSegments();
+            refreshAnalysisSpecRowsIfNeeded();
         }, SPILLOVER_RESIZE_DEBOUNCE_MS);
     };
     window.addEventListener("resize", fire);
-    if (typeof ResizeObserver !== "undefined" && nodes.segPanel) {
-        new ResizeObserver(fire).observe(nodes.segPanel);
+    if (typeof ResizeObserver !== "undefined") {
+        if (nodes.segPanel) new ResizeObserver(fire).observe(nodes.segPanel);
+        if (nodes.analysisPane) {
+            new ResizeObserver(fire).observe(nodes.analysisPane);
+        }
     }
+    wireAnalysisResizer();
 }
 
 /**

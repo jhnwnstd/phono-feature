@@ -145,13 +145,13 @@ html, body {
   font-variant-numeric: tabular-nums;
 }
 
-/* Body grid rows: toolbar | panels (1fr) | analysis | statusbar.
+/* Body grid rows: toolbar | panels (1fr) | resizer | analysis | statusbar.
    Panels gets the variable space so the analysis pane stays at a
    stable height regardless of inventory size; segments that don't
    fit are moved into .seg-spillover by main.js. */
 body {
   display: grid;
-  grid-template-rows: auto 1fr auto auto;
+  grid-template-rows: auto 1fr auto auto auto;
   height: 100vh;
   height: 100dvh;
 }
@@ -1717,10 +1717,46 @@ body[data-input="mouse"] .feat-btn[data-polarity="-"]:hover {
 .panel[data-active="true"] .feat-badge { display: none; }
 
 /* ---------- analysis pane ----------
-   Fixed height (min == max, both --min-analysis-h) so a long
-   multi-segment analysis can't eat enough vertical space to crowd
-   the segments pane. Inside, .analysis-content's overflow:auto
-   handles content that exceeds the visible area. */
+   Vertically resizable via .analysis-resizer above it. Defaults to
+   --min-analysis-h when --analysis-h is unset, and clamps up to 60vh.
+   Inside, .analysis-content's overflow:auto handles content that
+   exceeds the visible area. */
+
+.analysis-resizer {
+  /* 6px hit target with -3px vertical margins so net layout height is
+     0px and the default resting layout matches --min-analysis-h with
+     no shift. Hover/drag paints a neutral bar using --splitter-hover,
+     matching desktop's _ThemedHandle. */
+  height: 6px;
+  margin-top: -3px;
+  margin-bottom: -3px;
+  position: relative;
+  z-index: 10;
+  cursor: row-resize;
+  touch-action: none;
+  background: transparent;
+}
+.analysis-resizer::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 3px;
+  transform: translateY(-50%);
+  background: transparent;
+  transition: background 80ms ease-out;
+  pointer-events: none;
+}
+.analysis-resizer:hover::after,
+.analysis-resizer[data-dragging="true"]::after,
+.analysis-resizer:focus-visible::after {
+  background: var(--splitter-hover);
+}
+.analysis-resizer:focus-visible {
+  outline: var(--border-thick) solid var(--accent);
+  outline-offset: -1px;
+}
 
 .analysis {
   background: var(--analysis-bg);
@@ -1733,13 +1769,12 @@ body[data-input="mouse"] .feat-btn[data-polarity="-"]:hover {
   padding: 2px var(--space-xl) 10px;
   display: flex;
   flex-direction: column;
-  /* Locked height. Both bounds are equal on purpose so the
-     splitter ratio between the top panes and the analysis pane
-     is stable across inventory loads; each tab's content area
-     scrolls internally (``.analysis-content { overflow: auto; }``
-     below) when output exceeds the floor. */
+  /* Defaults to --min-analysis-h; user drag sets --analysis-h inline
+     between --min-analysis-h and 60vh. Each tab's content area scrolls
+     internally (``.analysis-content { overflow: auto; }`` below). */
   min-height: var(--min-analysis-h);
-  max-height: var(--min-analysis-h);
+  height: var(--analysis-h, var(--min-analysis-h));
+  max-height: 60vh;
   /* Bound the pane to its grid track: without this the grid item's
      default ``min-width: auto`` lets a wide minimal-spec table push the
      pane (and the page) out horizontally instead of scrolling inside

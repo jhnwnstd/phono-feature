@@ -317,6 +317,7 @@ export function relayoutSegments() {
         const rows = [...grid.querySelectorAll(".seg-row")];
         const key = [
             grid.clientWidth,
+            grid.clientHeight,
             vowelsEl ? vowelsEl.offsetWidth : 0,
             rows.length,
             rows.map(
@@ -440,22 +441,18 @@ function rebalanceSegmentSpillover() {
     const grid = nodes.segGrid;
     if (!grid) return;
 
-    let spillover = grid.querySelector(".seg-spillover");
-    if (!spillover) {
-        spillover = document.createElement("div");
-        spillover.className = "seg-spillover";
+    const existing = grid.querySelector(".seg-spillover");
+    if (existing) {
+        // Restore spilled groups to the pristine single-column state
+        // before re-measuring.
+        while (existing.firstChild) {
+            const child = existing.firstChild;
+            if (child.style) child.style.removeProperty("grid-column");
+            grid.appendChild(child);
+        }
+        existing.remove();
+        existing.style.removeProperty("--seg-spillover-cols");
     }
-    // Reset to the pristine single-column state before measuring.
-    while (spillover.firstChild) grid.appendChild(spillover.firstChild);
-    if (spillover.parentElement) spillover.remove();
-    // Clear any prior column assignment so re-measure starts fresh.
-    spillover.style.removeProperty("--seg-spillover-cols");
-
-    const available = grid.clientHeight;
-    const consonants = [...grid.querySelectorAll(
-        ":scope > .seg-group:not(.vowel-chart-group)",
-    )];
-    if (consonants.length === 0) return;
 
     // Bridge path: ``plan_segment_layout`` returns the FULL plan
     // (main_count + n_spillover_cols + per-group column assignment).
@@ -463,79 +460,86 @@ function rebalanceSegmentSpillover() {
     // the same inventory differently from the desktop; the shared
     // planner is the only source now. Pre-bridge there is no plan, so
     // the consonant rows keep the CSS default layout until it is in.
-    if (state.bridge) {
-        const groupNames = consonants.map((el) => el.dataset.group || "");
-        const heights = consonants.map((el) => el.offsetHeight);
-        const widths = consonants.map((el) => el.offsetWidth);
-        // Only pass chartRect when the chart is a floated obstacle
-        // beside the consonants; in stacked mode the chart is a full-
-        // width block ABOVE the consonants (not an obstacle) and the
-        // planner would otherwise use max(main_bottom, chart_bottom)
-        // instead of summing them, silently underestimating total
-        // height and skipping spillover that would fit. Desktop
-        // passes chart_rect=None in this case (segment_grid.py:291).
-        const chartEl = grid.querySelector(".vowel-chart-group");
-        const vowelsEl = grid.querySelector(".seg-vowels");
-        const vowelsFloating =
-            vowelsEl && window.getComputedStyle(vowelsEl).cssFloat !== "none";
-        let chartRect = null;
-        if (chartEl && vowelsFloating) {
-            const gridBox = grid.getBoundingClientRect();
-            const cBox = chartEl.getBoundingClientRect();
-            chartRect = [
-                Math.round(cBox.left - gridBox.left),
-                Math.round(cBox.top - gridBox.top),
-                Math.round(cBox.width),
-                Math.round(cBox.height),
-            ];
-        }
-        // ``min_col_w`` matches what the desktop passes: the floor
-        // on a spillover column's width so a narrow pane still
-        // accepts at least one column. Use the canonical segment
-        // button stride.
-        const segBtnW = Math.round(parseCSSLength("--seg-btn-w", 33));
-        const plan = callBridge(
-            "plan_segment_layout",
-            groupNames,
-            heights,
-            widths,
-            grid.clientWidth,
-            available,
-            chartRect,
-            segBtnW,
-        );
-        if (!plan || plan.spillover_groups.length === 0) return;
-        // Surface the column count to CSS so the spillover region
-        // sizes its grid to ``repeat(N, 1fr)`` with the shared
-        // ``--seg-btn-gap`` between columns.
-        spillover.style.setProperty(
-            "--seg-spillover-cols",
-            String(plan.n_spillover_cols),
-        );
-        grid.appendChild(spillover);
-        // Walk spillover_groups in source order so the user reads
-        // column-major top-to-bottom. The bridge already sorted by
-        // LPT; the column_assignment array tells us where each
-        // group lands.
-        const spilloverIndex = new Map();
-        consonants.forEach((el, idx) => {
-            spilloverIndex.set(el.dataset.group || `__idx_${idx}`, el);
-        });
-        for (
-            let i = 0;
-            i < plan.spillover_groups.length;
-            i++
-        ) {
-            const name = plan.spillover_groups[i];
-            const col = plan.spillover_column_assignment[i];
-            const el = spilloverIndex.get(name);
-            if (!el) continue;
-            // Assign the destination column via CSS grid-column;
-            // groups stack within each column in source order.
-            el.style.gridColumn = String(col + 1);
-            spillover.appendChild(el);
-        }
-        return;
+    if (!state.bridge) return;
+
+    const available = grid.clientHeight;
+    const consonants = [...grid.querySelectorAll(
+        ":scope > .seg-group:not(.vowel-chart-group)",
+    )];
+    if (consonants.length === 0) return;
+
+    const groupNames = consonants.map((el) => el.dataset.group || "");
+    const heights = consonants.map((el) => el.offsetHeight);
+    const widths = consonants.map((el) => el.offsetWidth);
+    // Only pass chartRect when the chart is a floated obstacle
+    // beside the consonants; in stacked mode the chart is a full-
+    // width block ABOVE the consonants (not an obstacle) and the
+    // planner would otherwise use max(main_bottom, chart_bottom)
+    // instead of summing them, silently underestimating total
+    // height and skipping spillover that would fit. Desktop
+    // passes chart_rect=None in this case (segment_grid.py:291).
+    const chartEl = grid.querySelector(".vowel-chart-group");
+    const vowelsEl = grid.querySelector(".seg-vowels");
+    const vowelsFloating =
+        vowelsEl && window.getComputedStyle(vowelsEl).cssFloat !== "none";
+    let chartRect = null;
+    if (chartEl && vowelsFloating) {
+        const gridBox = grid.getBoundingClientRect();
+        const cBox = chartEl.getBoundingClientRect();
+        chartRect = [
+            Math.round(cBox.left - gridBox.left),
+            Math.round(cBox.top - gridBox.top),
+            Math.round(cBox.width),
+            Math.round(cBox.height),
+        ];
+    }
+    // ``min_col_w`` matches what the desktop passes: the floor
+    // on a spillover column's width so a narrow pane still
+    // accepts at least one column. Use the canonical segment
+    // button stride.
+    const segBtnW = Math.round(parseCSSLength("--seg-btn-w", 33));
+    const plan = callBridge(
+        "plan_segment_layout",
+        groupNames,
+        heights,
+        widths,
+        grid.clientWidth,
+        available,
+        chartRect,
+        segBtnW,
+    );
+    if (!plan || plan.spillover_groups.length === 0) return;
+    // Surface the column count to CSS so the spillover region
+    // sizes its grid to ``repeat(N, 1fr)`` with the shared
+    // ``--seg-btn-gap`` between columns.
+    const spillover = existing || document.createElement("div");
+    if (!existing) spillover.className = "seg-spillover";
+    spillover.style.setProperty(
+        "--seg-spillover-cols",
+        String(plan.n_spillover_cols),
+    );
+    grid.appendChild(spillover);
+    // Walk spillover_groups in source order so the user reads
+    // column-major top-to-bottom. The bridge already sorted by
+    // LPT; the column_assignment array tells us where each
+    // group lands.
+    const spilloverIndex = new Map();
+    consonants.forEach((el, idx) => {
+        spilloverIndex.set(el.dataset.group || `__idx_${idx}`, el);
+    });
+    for (
+        let i = 0;
+        i < plan.spillover_groups.length;
+        i++
+    ) {
+        const name = plan.spillover_groups[i];
+        const col = plan.spillover_column_assignment[i];
+        const el = spilloverIndex.get(name);
+        if (!el) continue;
+        // Assign the destination column via CSS grid-column;
+        // groups stack within each column in source order.
+        el.style.gridColumn = String(col + 1);
+        spillover.appendChild(el);
     }
 }
 

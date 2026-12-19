@@ -27,6 +27,7 @@ const NODE_IDS = Object.freeze({
     segClassPopover: "seg-class-popover",
     segClearBtn: "seg-clear-btn",
     featClearBtn: "feat-clear-btn",
+    analysisResizer: "analysis-resizer",
     analysisPane: "analysis-pane",
     analysisTabClass: "analysis-tab-class",
     analysisTabFeatures: "analysis-tab-features",

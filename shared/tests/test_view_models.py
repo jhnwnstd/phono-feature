@@ -559,3 +559,102 @@ def test_segment_state_payload_strings_match_enum(
         seen.update(summary["segment_states"].values())
         seen.add(summary["default_segment_state"])
     assert seen <= enum_values, f"Unknown segment states: {seen - enum_values}"
+
+
+def test_features_tab_single_segment_shows_nearest_neighbors(
+    bundled_engine: Callable[[str], FeatureEngine],
+) -> None:
+    """Single-segment Features tab appends a compact Nearest line with
+    the engine's closest segments and their feature distances."""
+    engine = bundled_engine("hayes")
+    tabs = summarize_segment_selection(engine, ["b"])["analysis_tabs"]
+    html = tabs["features"]
+    expected = engine.find_nearest_segments("b", n=5)
+    assert expected
+    assert "Nearest:" in html
+    for other, dist in expected:
+        assert f"/{other}/" in html
+        assert f"({dist})" in html
+
+    # Multi-segment selections show shared features, not Nearest.
+    multi = summarize_segment_selection(engine, ["b", "p"])["analysis_tabs"]
+    assert "Nearest:" not in multi["features"]
+
+
+def test_features_tab_single_segment_inventory_omits_nearest() -> None:
+    """With only one segment in the inventory, Nearest is omitted."""
+    from phonology_shared.data.inventory import Inventory
+
+    inv = Inventory.from_grid(
+        name="solo",
+        features=["Voice"],
+        segments={"b": {"Voice": "+"}},
+    )
+    engine = FeatureEngine(inv)
+    tabs = summarize_segment_selection(engine, ["b"])["analysis_tabs"]
+    assert "Nearest:" not in tabs["features"]
+
+
+def test_features_tab_nearest_escapes_segment_symbols() -> None:
+    """Nearest-segment chips HTML-escape inventory segment symbols."""
+    from phonology_shared.data.inventory import Inventory
+
+    inv = Inventory.from_grid(
+        name="esc",
+        features=["Voice"],
+        segments={"a": {"Voice": "+"}, "<x>": {"Voice": "-"}},
+    )
+    engine = FeatureEngine(inv)
+    tabs = summarize_segment_selection(engine, ["a"])["analysis_tabs"]
+    html = tabs["features"]
+    assert "Nearest:" in html
+    assert "&lt;x&gt;" in html
+    assert "<x>" not in html.replace("&lt;x&gt;", "")
+
+
+def test_contrasts_tab_pair_shows_feature_distance(
+    bundled_engine: Callable[[str], FeatureEngine],
+) -> None:
+    """Two-segment Contrasts tab shows pairwise feature distance;
+    3+ segment selections omit it."""
+    engine = bundled_engine("hayes")
+    # /b/ vs /p/ in Hayes differ only in Voice (or a small count).
+    dist_bp = engine.segment_distance("b", "p")
+    unit_bp = "feature" if dist_bp == 1 else "features"
+    html_bp = summarize_segment_selection(engine, ["b", "p"])[
+        "analysis_tabs"
+    ]["contrasts"]
+    assert f"Feature distance: {dist_bp} {unit_bp}" in html_bp
+
+    # Three-segment selection omits the pairwise distance line.
+    html_3 = summarize_segment_selection(engine, ["b", "d", "ɡ"])[
+        "analysis_tabs"
+    ]["contrasts"]
+    assert "Feature distance:" not in html_3
+
+
+def test_contrasts_tab_pair_distance_singular_and_zero() -> None:
+    """Singular 'feature' for distance 1 and '0 features (identical)'
+    for distance 0."""
+    from phonology_shared.data.inventory import Inventory
+
+    inv = Inventory.from_grid(
+        name="d",
+        features=["Voice", "Nasal"],
+        segments={
+            "b": {"Voice": "+", "Nasal": "-"},
+            "p": {"Voice": "-", "Nasal": "-"},
+            "b2": {"Voice": "+", "Nasal": "-"},
+        },
+    )
+    engine = FeatureEngine(inv)
+    html_1 = summarize_segment_selection(engine, ["b", "p"])["analysis_tabs"][
+        "contrasts"
+    ]
+    assert "Feature distance: 1 feature" in html_1
+    assert "1 features" not in html_1
+
+    html_0 = summarize_segment_selection(engine, ["b", "b2"])["analysis_tabs"][
+        "contrasts"
+    ]
+    assert "Feature distance: 0 features (identical)" in html_0
