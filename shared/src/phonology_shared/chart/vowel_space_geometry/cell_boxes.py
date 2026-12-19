@@ -31,7 +31,6 @@ from phonology_shared.presentation.chart_style import (
     VOWEL_CELL_STACK_GAP_PX,
     effective_button_width_px,
 )
-from phonology_shared.presentation.constants import BTN_W
 from phonology_shared.presentation.layout import (
     SEG_BTN_H,
     VOWEL_PAIR_GAP_PX,
@@ -184,7 +183,8 @@ def _cell_solver_width_px(cell: VowelChartCell) -> int:
     :py:func:`_cell_solver_button_count`. Never use this for the
     box math the renderer consumes."""
     n = _cell_solver_button_count(cell)
-    return n * BTN_W + (n - 1) * VOWEL_PAIR_GAP_PX
+    btn_w = effective_button_width_px(n)
+    return n * btn_w + (n - 1) * VOWEL_PAIR_GAP_PX
 
 
 def _cell_width_px(cell: VowelChartCell) -> int:

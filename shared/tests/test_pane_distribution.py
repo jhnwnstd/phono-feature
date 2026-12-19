@@ -159,7 +159,7 @@ def test_initial_size_picks_floor_when_fraction_smaller() -> None:
 
 
 def test_collapse_w_matches_css_media_query() -> None:
-    """The web's ``@media (max-width: 900px)`` for single-column
+    """The web's ``@media (max-width: 1056px)`` for single-column
     collapse must use the same threshold as ``layout.COLLAPSE_W``.
     CSS media queries can't read custom properties so the literal
     lives in style.css; this test keeps the two halves in sync.

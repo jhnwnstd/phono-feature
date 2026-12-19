@@ -207,9 +207,7 @@ class AnalysisPanel(QWidget):
         self.copy_btn.clicked.connect(self._on_copy_clicked)
         actions_lay.addWidget(self.complete_class_btn)
         actions_lay.addWidget(self.copy_btn)
-        self.tabs.setCornerWidget(
-            self._actions_bar, Qt.Corner.TopRightCorner
-        )
+        self.tabs.setCornerWidget(self._actions_bar, Qt.Corner.TopRightCorner)
         self.tabs.currentChanged.connect(self._on_tab_changed)
         # Back-compat alias for ``self.analysis.content`` in older
         # tests + call sites; the Class tab is the primary output.

@@ -171,6 +171,9 @@ class SegmentButton(QPushButton):
                 QPushButton:hover {{
                     border: {_thick}px solid {C["text"]};
                 }}
+                QPushButton:pressed {{
+                    border-color: {C["text"]};
+                }}
             """,
             SegmentState.MATCHED: f"""
                 QPushButton {{
@@ -182,6 +185,9 @@ class SegmentButton(QPushButton):
                 }}
                 QPushButton:hover {{
                     border: {_thick}px solid {C["text"]};
+                }}
+                QPushButton:pressed {{
+                    border-color: {C["text"]};
                 }}
             """,
             SegmentState.UNMATCHED: f"""
@@ -196,6 +202,10 @@ class SegmentButton(QPushButton):
                     color: {C["text"]};
                     border: {_std}px solid {C["accent"]};
                 }}
+                QPushButton:pressed {{
+                    background-color: {C["accent_light"]};
+                    border-color: {C["accent"]};
+                }}
             """,
             SegmentState.SUGGESTED: f"""
                 QPushButton {{
@@ -206,6 +216,10 @@ class SegmentButton(QPushButton):
                 }}
                 QPushButton:hover {{
                     border: {_thick}px solid {C["accent"]};
+                }}
+                QPushButton:pressed {{
+                    background-color: {C["seg_selected"]};
+                    color: #FFFFFF;
                 }}
             """,
             SegmentState.DEFAULT: f"""
@@ -218,6 +232,10 @@ class SegmentButton(QPushButton):
                 QPushButton:hover {{
                     background-color: {C["accent_light"]};
                     border: {_std}px solid {C["accent"]};
+                }}
+                QPushButton:pressed {{
+                    background-color: {C["accent_light"]};
+                    border-color: {C["accent"]};
                 }}
                 QPushButton:checked {{
                     background-color: {C["seg_selected"]};
@@ -332,12 +350,15 @@ class SegmentButton(QPushButton):
                 f" {border} {radius} }}"
             )
         # DEFAULT: transparent so the capsule's shared fill shows
-        # through; hover / click (:checked) read as the accent cue.
+        # through; hover / press / click (:checked) read as the accent cue.
         return (
             f"QPushButton {{ background-color: transparent;"
             f" color: {C['text']}; {border} {radius} }}"
             f" QPushButton:hover {{"
             f" background-color: {C['accent_light']}; }}"
+            f" QPushButton:pressed {{"
+            f" background-color: {C['accent_light']};"
+            f" border-color: {C['accent']}; }}"
             f" QPushButton:checked {{"
             f" background-color: {C['seg_selected']}; color: #FFFFFF;"
             f" font-weight: bold; }}"

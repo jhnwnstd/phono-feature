@@ -34,6 +34,9 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 from phonology_shared.chart.vowel_space import _CANONICAL_CONTENT_W_PX
+from phonology_shared.presentation.chart_style import (
+    effective_button_width_px,
+)
 from phonology_shared.presentation.constants import BTN_W
 from phonology_shared.presentation.layout import (
     VOWEL_PAIR_GAP_PX,
@@ -91,7 +94,8 @@ def _min_row_width_for_meta(
         # width demand as a plain pair. PAIR-kind cells pass through
         # their actual count so a 3-4-way phonation series still
         # reserves what it draws.
-        width_px = n_buttons * BTN_W + (n_buttons - 1) * VOWEL_PAIR_GAP_PX
+        btn_w = effective_button_width_px(n_buttons)
+        width_px = n_buttons * btn_w + (n_buttons - 1) * VOWEL_PAIR_GAP_PX
         return width_px / 2.0 / _CANONICAL_CONTENT_W_PX
 
     sorted_meta = sorted(row_cells, key=lambda c: c[0])

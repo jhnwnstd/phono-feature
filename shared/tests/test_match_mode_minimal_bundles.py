@@ -393,3 +393,33 @@ def test_bundle_never_collapses_both_polarities_of_one_feature():
     )
     for b in bundles:
         assert eng.find_segments(dict(b), mode=MatchMode.STRICT) == ["B"]
+
+
+def test_wildcard_search_prunes_mutually_exclusive_polarity_pairs() -> None:
+    """When many features are ``"0"`` on the selection, wildcard mode
+    adds both ``(f, "+")`` and ``(f, "-")`` as candidates. The search
+    must prune sibling polarity pairs immediately instead of exploring
+    conflicting combinations, finishing quickly with exact round-trip
+    bundles."""
+    import time
+
+    zero_feats = [f"Z{i}" for i in range(14)]
+    features = zero_feats + ["K"]
+    inv = Inventory.from_grid(
+        name="many_zero_feats",
+        features=features,
+        segments={
+            "a": {**dict.fromkeys(zero_feats, "0"), "K": "+"},
+            "b": {**dict.fromkeys(zero_feats, "+"), "K": "-"},
+            "c": {**dict.fromkeys(zero_feats, "-"), "K": "-"},
+        },
+    )
+    eng = FeatureEngine(inv)
+    t0 = time.monotonic()
+    bundles = eng.find_all_minimal_bundles(["a"], mode=MatchMode.WILDCARD)
+    elapsed = time.monotonic() - t0
+    assert elapsed < 2.0, f"wildcard search took {elapsed:.2f}s"
+    assert [dict(b) for b in bundles] == [{"K": "+"}]
+    assert eng.find_segments(dict(bundles[0]), mode=MatchMode.WILDCARD) == [
+        "a"
+    ]

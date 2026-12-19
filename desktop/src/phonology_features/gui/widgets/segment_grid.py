@@ -42,8 +42,8 @@ _SEG_HEADER_H = 22
 
 # Live-resize debounce: a re-layout pass on a Hayes-sized grid is
 # cheap (~5 ms) but Qt fires resizeEvent many times during a drag.
-# 40 ms keeps re-flow responsive without burning cycles each tick.
-_RESIZE_DEBOUNCE_MS = 40
+# 24 ms keeps drag re-flow snappy without burning cycles each tick.
+_RESIZE_DEBOUNCE_MS = 24
 
 
 class SegmentGridWidget(QWidget):
@@ -65,6 +65,10 @@ class SegmentGridWidget(QWidget):
         # distinct button per row.
         self._buttons: dict[tuple[str, str], SegmentButton] = {}
         self._headers: list[QLabel] = []
+        # Extra top padding applied to vertically stacked spillover
+        # headers so intra-column spacing matches main flow without
+        # inserting a shared grid spacer row that couples sibling cols.
+        self._header_top_extra: dict[QLabel, int] = {}
         # Last value ``set_headers_active`` styled the headers with,
         # cached so mode toggles short-circuit. Reset whenever fresh
         # header labels replace the old ones.
@@ -126,6 +130,7 @@ class SegmentGridWidget(QWidget):
         for hdr in self._headers:
             hdr.deleteLater()
         self._headers.clear()
+        self._header_top_extra.clear()
         self._last_headers_active = None
         self._groups = groups
         self._buttons = buttons
@@ -164,7 +169,7 @@ class SegmentGridWidget(QWidget):
         """
         self._last_headers_active = None
 
-    def _header_style(self, color: str) -> str:
+    def _header_style(self, color: str, top_extra: int = 0) -> str:
         """Manner-class header QSS built from the relayed shared
         constants so ``set_groups`` and ``set_headers_active`` never
         drift on padding or letter-spacing.
@@ -173,7 +178,8 @@ class SegmentGridWidget(QWidget):
         return (
             f"color: {color};"
             f" letter-spacing: {cs.SEG_GROUP_HEADER_LETTER_SPACING_PX}px;"
-            f" padding: {pad[0]}px {pad[1]}px {pad[2]}px {pad[3]}px;"
+            f" padding: {pad[0] + top_extra}px {pad[1]}px"
+            f" {pad[2]}px {pad[3]}px;"
         )
 
     def set_headers_active(self, active: bool) -> None:
@@ -184,8 +190,14 @@ class SegmentGridWidget(QWidget):
         if self._last_headers_active == active:
             return
         color = C["text"] if active else C["text_dim"]
-        style = self._header_style(color)
+        base_style = self._header_style(color)
         for hdr in self._headers:
+            extra = self._header_top_extra.get(hdr, 0)
+            style = (
+                self._header_style(color, top_extra=extra)
+                if extra
+                else base_style
+            )
             set_css(hdr, style)
         self._last_headers_active = active
 
@@ -270,10 +282,13 @@ class SegmentGridWidget(QWidget):
             best_segment_n_cols(len(segs), n_cols) for _, segs in groups_items
         ]
         per_btn_row = _SEG_BTN_H + BTN_GAP
+        extra = max(0, cs.SEG_GROUP_GAP_PX - BTN_GAP)
         main_heights = [
-            _SEG_HEADER_H + math.ceil(len(segs) / max(g_cols, 1)) * per_btn_row
-            for (_, segs), g_cols in zip(
-                groups_items, group_cols_main, strict=True
+            _SEG_HEADER_H
+            + math.ceil(len(segs) / max(g_cols, 1)) * per_btn_row
+            + (extra if idx < len(groups_items) - 1 else 0)
+            for idx, ((_, segs), g_cols) in enumerate(
+                zip(groups_items, group_cols_main, strict=True)
             )
         ]
         # Geometry-aware layout plan: variable spillover column count
@@ -307,6 +322,12 @@ class SegmentGridWidget(QWidget):
         spill = groups_items[main_count:]
         n_spill_cols = max(1, layout_plan.n_spillover_cols) if spill else 0
         col_assignment = layout_plan.spillover_column_assignment
+        # Clamp to the columns actually occupied so spilling e.g. 2
+        # groups into a 4-column budget gives each group real room
+        # instead of leaving empty trailing tracks and wrapping buttons.
+        if col_assignment and n_spill_cols > 1:
+            used_cols = max(col_assignment) + 1
+            n_spill_cols = max(1, min(n_spill_cols, used_cols))
         # Use the pane's actual column capacity (not ``n_cols``, which
         # is capped at the largest single group) when dividing spillover
         # slots; otherwise wide panes with small groups crush every
@@ -340,6 +361,8 @@ class SegmentGridWidget(QWidget):
 
         grid_row = 0
         has_spillover = main_count < len(groups_items)
+        extra = max(0, cs.SEG_GROUP_GAP_PX - BTN_GAP)
+        hdr_color = C["text"] if self._last_headers_active else C["text_dim"]
         hdr_iter = iter(self._headers)
         # Main flow. The header spans the full ``n_cols`` row so
         # headers align across groups, while each group's BUTTONS wrap
@@ -355,6 +378,8 @@ class SegmentGridWidget(QWidget):
             )
         ):
             hdr = next(hdr_iter)
+            if self._header_top_extra.pop(hdr, 0):
+                set_css(hdr, self._header_style(hdr_color))
             self._grid.addWidget(hdr, grid_row, 0, 1, n_cols)
             hdr.show()
             grid_row += 1
@@ -368,14 +393,13 @@ class SegmentGridWidget(QWidget):
             # Reserve an extra-tall spacer row so the total vertical
             # distance between this group's last button and the next
             # group's header matches the web's ``.seg-group {
-            # margin-bottom: var(--seg-group-gap); }``. The grid's
-            # default row stride is ``BTN_GAP``; bumping this row to
-            # ``SEG_GROUP_GAP_PX`` (8 px) adds the remaining 4 px.
-            # Skipped after the very last main group when no spillover
-            # follows, so the grid's bottom carries no trailing empty
-            # spacer row.
+            # margin-bottom: var(--seg-group-gap); }``. Qt 6 applies
+            # spacing once above an empty row, so
+            # ``setRowMinimumHeight(row, 4)`` yields the exact ``8 px``
+            # ``SEG_GROUP_GAP_PX``. Skipped after the very last main
+            # group when no spillover follows, so the grid's bottom
+            # carries no trailing empty spacer row.
             is_last_main = main_idx == main_count - 1
-            extra = max(0, cs.SEG_GROUP_GAP_PX - BTN_GAP)
             if extra and not (is_last_main and not has_spillover):
                 self._grid.setRowMinimumHeight(grid_row, extra)
                 grid_row += 1
@@ -388,6 +412,7 @@ class SegmentGridWidget(QWidget):
         # "spillover under chart at full pane width" only needs to move
         # the widget, not the rendering scheme.
         if spill:
+            spill_start_row = grid_row
             column_next_row = [grid_row] * n_spill_cols
             for spill_idx, (manner, segs) in enumerate(spill):
                 col_idx = (
@@ -399,6 +424,20 @@ class SegmentGridWidget(QWidget):
                 slot_row = column_next_row[col_idx]
                 col_start = col_idx * (slot_cols + 1)
                 hdr = next(hdr_iter)
+                # Add intra-column group gap via header top padding
+                # rather than a shared spacer row, because QGridLayout
+                # rows span all spillover columns and an empty row in
+                # one column collides with neighbor rows of different
+                # heights.
+                top_extra = extra if slot_row > spill_start_row else 0
+                if self._header_top_extra.get(hdr, 0) != top_extra:
+                    if top_extra:
+                        self._header_top_extra[hdr] = top_extra
+                    else:
+                        self._header_top_extra.pop(hdr, None)
+                    set_css(
+                        hdr, self._header_style(hdr_color, top_extra=top_extra)
+                    )
                 self._grid.addWidget(hdr, slot_row, col_start, 1, slot_cols)
                 hdr.show()
                 group_cols = best_segment_n_cols(len(segs), slot_cols)

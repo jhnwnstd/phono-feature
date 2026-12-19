@@ -218,9 +218,9 @@ def test_window_does_not_collapse_to_single_column(
     res: Resolution,
 ) -> None:
     """``should_collapse_single_column`` is the web's
-    @media (max-width: 900px) breakpoint, mirrored from
+    @media (max-width: 1056px) breakpoint, mirrored from
     ``layout.COLLAPSE_W``. All nine targeted monitor resolutions
-    are above the 900-px floor, so the page stays in the two-pane
+    are above the 1056-px floor, so the page stays in the two-pane
     side-by-side layout. The desktop has no analogue but the helper
     is here for parity; a failure means we'd be hitting the mobile
     layout on a real monitor."""

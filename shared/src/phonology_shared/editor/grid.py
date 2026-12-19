@@ -203,6 +203,16 @@ def validate_new_feature_label(
     existing_canonical = {canonicalize_feature_label(e) for e in existing}
     if canonical in existing_canonical:
         raise ValueError(f"Feature '{canonical}' already exists.")
+    # Also catch alias collisions (e.g. ``voice`` / ``voiced`` when
+    # ``Voice`` is present) so add-time rejects what Inventory.parse
+    # would later refuse at save-time with AliasCollisionError.
+    norm_new = normalize_feature_key(canonical)
+    for existing_feat in existing:
+        if normalize_feature_key(existing_feat) == norm_new:
+            raise ValueError(
+                f"Feature '{canonical}' collides with existing feature "
+                f"'{existing_feat}'."
+            )
     if max_features is not None and len(existing) >= max_features:
         raise ValueError(
             f"Cannot add feature: limit of {max_features} reached."

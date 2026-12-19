@@ -471,7 +471,7 @@ export function wireFeatureDelegation() {
     });
 }
 
-const SPILLOVER_RESIZE_DEBOUNCE_MS = 80;
+const SPILLOVER_RESIZE_DEBOUNCE_MS = 32;
 const ANALYSIS_HEIGHT_KEY = "analysis_height_px";
 const ANALYSIS_KEY_STEP_PX = 16;
 

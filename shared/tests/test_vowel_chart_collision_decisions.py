@@ -533,8 +533,8 @@ def test_classify_many_dimension_cell_uses_base_and_variants_layout() -> None:
     assert contrast == ("constrgl", "nasal", "rtr", "spreadgl")
     # Base first, then variants grouped by DIMENSION (larger groups
     # first): constrgl / spreadgl are both PHONATION_PAIR so a̰ and
-    # a̤ land at consecutive fill slots (top, left) — clustered
-    # around the base — before the singleton nasal and pharyngeal
+    # a̤ land at consecutive fill slots (top, left), clustered
+    # around the base, before the singleton nasal and pharyngeal
     # variants get the remaining slots.
     assert ordered == ("a", "a̰", "a̤", "ã", "aˤ")
     # Base at (1, 1). Fill order: top, left, right, bottom.

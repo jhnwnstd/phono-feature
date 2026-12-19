@@ -201,6 +201,7 @@ def plan_seg_layout(
     min_col_w: int,
     max_spillover_cols: int = 4,
     spillover_gutter: int = 8,
+    min_spillover_groups: int = 4,
 ) -> SegLayoutPlan:
     """Compute the complete segment-pane layout (main flow + spillover)
     given the pane size, the vowel chart's local rect, and per-group
@@ -215,16 +216,15 @@ def plan_seg_layout(
 
     2. **Pick ``n_spillover_cols``.** ``min(max_spillover_cols, max(1,
        (pane_w + spillover_gutter) // (min_col_w + spillover_gutter)))``.
-       Floor at 1
-       so a narrow pane still has somewhere for spillover to land, cap
-       at ``max_spillover_cols`` (default 4) so a 1600 px pane doesn't
-       fan groups out incoherently.
+       Tries ``n_cols`` from that upper bound down to ``2`` so wider
+       groups can still form a balanced multi-column block instead of
+       forcing everything into vertical scroll.
 
     3. **Sweep candidate spill sizes smallest to largest.** Try
        ``k = 0`` (no spillover) first; accept if the whole main flow
-       fits in ``pane_h``. Otherwise try ``k = 1, 2, ...`` and pick
-       the smallest that fits, matching the historical "spill only the
-       tail" semantics.
+       fits in ``pane_h``. Otherwise try ``k >= max(min_spillover_groups,
+       n_cols + 1)`` and pick the smallest that fits, avoiding awkward
+       2-group tails or flat single-row strips.
 
     4. **Pack the ``k`` spilled groups via LPT.** Sort by descending
        natural height, assign each to the currently-shortest column.
@@ -272,23 +272,24 @@ def plan_seg_layout(
         chart_rect[1] + chart_rect[3] if chart_rect is not None else 0
     )
 
-    # Step 2: pick spillover column count from the full pane width.
-    # Spillover always claims the full pane width (sits below both
-    # main flow and chart), so it doesn't depend on which groups are
-    # spilled. It's a property of the pane.
-    n_cols_max = max(
-        1, (pane_w + spillover_gutter) // (min_col_w + spillover_gutter)
+    # Step 2: pick maximum spillover column count from the full pane
+    # width. Spillover always claims the full pane width (sits below
+    # both main flow and chart), so it doesn't depend on which groups
+    # are spilled.
+    n_cols_max = min(
+        max_spillover_cols,
+        max(1, (pane_w + spillover_gutter) // (min_col_w + spillover_gutter)),
     )
-    n_cols = min(max_spillover_cols, n_cols_max)
-    col_w = (pane_w - (n_cols - 1) * spillover_gutter) // n_cols
 
-    def spillover_for(k: int) -> tuple[int, list[int], int]:
+    def spillover_for(k: int, n_cols: int) -> tuple[int, list[int], int]:
         """Return ``(bounding_h, assignment_in_source_order,
-        rejected_flag)`` for spilling the last ``k`` groups.
+        rejected_flag)`` for spilling the last ``k`` groups across
+        ``n_cols`` columns.
 
         ``rejected_flag`` is non-zero when one of the spilled groups
         is too wide for ``col_w``; the caller skips this ``k``.
         """
+        col_w = (pane_w - (n_cols - 1) * spillover_gutter) // n_cols
         spill_indices = list(range(n - k, n))
         # Width check first: if any group is too wide, this k is
         # infeasible regardless of how heights pack.
@@ -321,24 +322,31 @@ def plan_seg_layout(
         return spill_top + spillover_bound
 
     # Step 3+6: try k=0 first (no spillover); if it fits, done.
-    # Then sweep upward looking for the smallest k that fits.
+    # Then try n_cols from n_cols_max down to 2, requiring enough
+    # groups to form a real multi-row grid (never a lonely 2-group
+    # tail or flat 1-row strip).
     if main_flow_h_for(0) <= pane_h and chart_bottom <= pane_h:
         return empty_plan
 
+    min_k_floor = max(1, min_spillover_groups)
     best_plan: SegLayoutPlan | None = None
-    for k in range(1, n + 1):
-        bounding, assignment, rejected = spillover_for(k)
-        if rejected:
-            continue
-        if total_h_for(k, bounding) <= pane_h:
-            spill_top = max(main_flow_h_for(k), chart_bottom)
-            best_plan = SegLayoutPlan(
-                main_groups=tuple(group_names[: n - k]),
-                spillover_groups=tuple(group_names[n - k :]),
-                n_spillover_cols=n_cols,
-                spillover_column_assignment=tuple(assignment),
-                spillover_rect=(0, spill_top, pane_w, bounding),
-            )
+    for n_cols in range(n_cols_max, 1, -1):
+        start_k = max(min_k_floor, n_cols + 1)
+        for k in range(start_k, n + 1):
+            bounding, assignment, rejected = spillover_for(k, n_cols)
+            if rejected:
+                continue
+            if total_h_for(k, bounding) <= pane_h:
+                spill_top = max(main_flow_h_for(k), chart_bottom)
+                best_plan = SegLayoutPlan(
+                    main_groups=tuple(group_names[: n - k]),
+                    spillover_groups=tuple(group_names[n - k :]),
+                    n_spillover_cols=n_cols,
+                    spillover_column_assignment=tuple(assignment),
+                    spillover_rect=(0, spill_top, pane_w, bounding),
+                )
+                break
+        if best_plan is not None:
             break
 
     # Step 6 fallback: no k made the layout fit; let the caller scroll.
@@ -459,7 +467,9 @@ VOWEL_STACK_W: int = 680
 # Total-viewport threshold below which the page-level grid collapses to
 # a single column (web ``@media (max-width: ...)`` matches this). The
 # media query is hardcoded; a unit test pins it to this constant.
-COLLAPSE_W: int = 900
+# Derived from SEG_MIN_W (480) + FEAT_MIN_W (552) + gap (8) + pad (16)
+# so #feat-panel never clips in the narrow-window gap on web.
+COLLAPSE_W: int = 1056
 # First-launch window-size floor. The width is the minimum needed to
 # keep the vowel chart alongside (not stacked below) the consonant
 # grid: ``VOWEL_STACK_W`` (the seg-pane floor for hosting the chart
@@ -600,7 +610,7 @@ PANEL_CLEAR_BTN_H: int = 22
 # Outer panel chrome (top + bottom margins + the clear-button header
 # strip). Same on seg and feat panels. Used as the additive overhead
 # when sizing a panel's minimum height from its content.
-PANEL_CHROME_V: int = 54
+PANEL_CHROME_V: int = 63
 
 # ``MIN_FEAT_CARD_W`` is defined near the top of this section (beside
 # ``FEAT_MIN_W``, which now derives from it) because the pane floor
@@ -930,7 +940,10 @@ def feature_panel_natural_height(
     Uses ``distribute_feature_groups`` to balance left vs right
     column, then returns the taller column's height plus
     ``PANEL_CHROME_V``. Each card contributes
-    ``FEAT_CARD_CHROME_H + rows × FEAT_ROW_H``.
+    ``FEAT_CARD_CHROME_H + rows × row_h``, where ``row_h`` drops to
+    compact density (``FEAT_BTN_H_COMPACT + 4`` = 26 px, matching
+    desktop ``_DENSITY_COMPACT.row_h``) once the total active feature
+    count reaches ``FEAT_COMPACT_THRESHOLD``.
 
     Caller can pass ``group_names`` to honour the LEFT_PINS /
     RIGHT_PINS convention; if omitted, falls back to greedy
@@ -948,10 +961,15 @@ def feature_panel_natural_height(
     left_names, right_names = distribute_feature_groups(
         sizes, group_order=group_order
     )
+    row_h = (
+        FEAT_BTN_H_COMPACT + 4
+        if sum(sizes.values()) >= FEAT_COMPACT_THRESHOLD
+        else FEAT_ROW_H
+    )
 
     def column_h(names: Sequence[str]) -> int:
         return sum(
-            FEAT_CARD_CHROME_H + sizes[name] * FEAT_ROW_H for name in names
+            FEAT_CARD_CHROME_H + sizes[name] * row_h for name in names
         )
 
     return max(column_h(left_names), column_h(right_names)) + PANEL_CHROME_V

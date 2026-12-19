@@ -263,10 +263,12 @@ class MainWindow(QMainWindow):
             else MatchMode.STRICT
         )
         set_css(self, f"background-color: {C['bg']};")
-        # 150 ms debounce for selection-change analysis.
+        # 40 ms debounce for selection-change analysis: crisp enough to
+        # feel instant (matching the web) while still batching rapid
+        # multi-click bursts into one engine pass.
         self._debounce = QTimer(self)
         self._debounce.setSingleShot(True)
-        self._debounce.setInterval(150)
+        self._debounce.setInterval(40)
         self._debounce.timeout.connect(self._run_pending_update)
         # Theme controller built before ``_build_ui`` because the
         # toolbar wires its toggle into the theme button click signal.

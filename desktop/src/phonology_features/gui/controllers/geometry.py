@@ -299,9 +299,7 @@ class GeometryController:
                 feat_content_w=feat_need_w,
             )
             n_cols = layout.seg_pane_n_cols(seg_pane_w)
-            seg_content_h = layout.seg_grid_natural_height(
-                cons_groups, n_cols
-            )
+            seg_content_h = layout.seg_grid_natural_height(cons_groups, n_cols)
             cards = _grouped_features(
                 list(engine.active_features_for_mode(self._w._match_mode))
             )

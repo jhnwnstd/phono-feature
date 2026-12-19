@@ -14,6 +14,25 @@ import { relayoutSegments } from "./segments.js";
 import { state } from "./state.js";
 
 
+/** Subtle tactile pulse on coarse-pointer (touch) devices; silent
+ *  no-op on desktop and when the user prefers reduced motion. */
+function triggerHaptic() {
+    try {
+        if (
+            typeof navigator !== "undefined"
+            && typeof navigator.vibrate === "function"
+            && typeof window !== "undefined"
+            && typeof window.matchMedia === "function"
+            && window.matchMedia("(pointer: coarse)").matches
+            && !window.matchMedia("(prefers-reduced-motion: reduce)").matches
+        ) {
+            navigator.vibrate(6);
+        }
+    } catch {
+        /* vibration unavailable or blocked */
+    }
+}
+
 export function onSegmentClicked(seg) {
     clearUndoSnapshot();
     activateMode(MODE.SEG_TO_FEAT, { run: false });
@@ -24,15 +43,13 @@ export function onSegmentClicked(seg) {
     } else {
         state.selected_segments.push(seg);
     }
+    triggerHaptic();
     // Optimistic flip so the click feels instant; the debounced
     // runSegToFeat reconciles the full state after. Flip EVERY
-    // .seg-btn[data-seg=...] so multi-placement segments stay in sync.
+    // cached instance so multi-placement segments stay in sync.
     const nextState = wasSelected ? "default" : "selected";
     const nextPressed = wasSelected ? "false" : "true";
-    const cssSafe = CSS.escape(seg);
-    for (const btn of document.querySelectorAll(
-        `.seg-btn[data-seg="${cssSafe}"]`,
-    )) {
+    for (const btn of state.seg_buttons.get(seg) || []) {
         btn.dataset.state = nextState;
         btn.setAttribute("aria-pressed", nextPressed);
     }
@@ -177,6 +194,7 @@ export function onFeatureClicked(feat, polarity) {
     } else {
         state.selected_features[feat] = polarity;
     }
+    triggerHaptic();
     const rec = state.feat_rows.get(feat);
     if (rec) setFeatureRowQuery(rec, state.selected_features[feat]);
     scheduleAnalysis();
@@ -602,6 +620,7 @@ export function syncUndoButtons() {
 export function restoreClearUndo() {
     const snap = state.clear_undo;
     if (!snap) return;
+    triggerHaptic();
     state.clear_undo = null;
     syncUndoButtons();
 
@@ -648,6 +667,7 @@ export function completeNaturalClass() {
         }
     }
     if (!changed) return;
+    triggerHaptic();
     _applySegmentStates(
         (seg) => (existing.has(seg) ? "selected" : "default"),
     );

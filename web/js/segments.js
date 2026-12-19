@@ -52,7 +52,8 @@ function renderSegmentGrid(groups, vowelChart) {
     grid.innerHTML = "";
     state.seg_buttons.clear();
     // Force a fresh layout pass even if the new inventory shares the
-    // exact dimensions and row counts of the previous one.
+    // exact dimensions and row counts of the previous one. Freshly
+    // built .seg-row elements carry no stale dataset.cols/btnW.
     _lastRelayoutKey = "";
     // Render when there is ANYTHING vowel-ish to show: trapezoid cells,
     // or chip-strip diphthongs alone (an all-diphthong vowel system has
@@ -310,23 +311,28 @@ export function onClassPopoverChange(ev) {
 // (renderSegmentGrid + the initial resize listener), (b) idempotent
 // re-runs on pane activation when width didn't actually change.
 let _lastRelayoutKey = "";
+let _relayoutRaf = 0;
 
 /** Single entry point for any code path that changes the segments
  *  pane width or contents: re-runs the per-group column pass and
  *  the spillover rebalance. Always defers to the next frame so
- *  layout has flushed before measuring; same-state calls early-
- *  return via ``_lastRelayoutKey`` so call-site centralisation
- *  doesn't multiply startup work. */
+ *  layout has flushed before measuring; concurrent calls inside the
+ *  same frame coalesce via ``_relayoutRaf`` and same-state calls
+ *  early-return via ``_lastRelayoutKey``. */
 export function relayoutSegments() {
     const grid = nodes.segGrid;
     if (!grid) return;
     const run = () => {
+        _relayoutRaf = 0;
         const vowelsEl = grid.querySelector(".seg-vowels");
+        const vowelsCS = vowelsEl ? window.getComputedStyle(vowelsEl) : null;
+        const vowelsFloating = Boolean(vowelsCS && vowelsCS.cssFloat !== "none");
         const rows = [...grid.querySelectorAll(".seg-row")];
         const key = [
             grid.clientWidth,
             grid.clientHeight,
             vowelsEl ? vowelsEl.offsetWidth : 0,
+            vowelsFloating ? 1 : 0,
             rows.length,
             rows.map(
                 (r) => r.querySelectorAll(".seg-btn").length,
@@ -338,13 +344,14 @@ export function relayoutSegments() {
         // planner), so caching the key then would suppress the first
         // real pass once the bridge is in.
         if (state.bridge) _lastRelayoutKey = key;
-        // Thread the already-queried row list through so the
-        // column-picker doesn't re-run the same querySelectorAll.
-        applyPerGroupSegmentColumns(rows);
-        rebalanceSegmentSpillover();
+        // Thread the already-queried row list and vowel float state
+        // through so neither pass repeats querySelectorAll/getComputedStyle.
+        applyPerGroupSegmentColumns(rows, vowelsEl, vowelsCS, vowelsFloating);
+        rebalanceSegmentSpillover(vowelsEl, vowelsFloating);
     };
     if ("requestAnimationFrame" in window) {
-        window.requestAnimationFrame(run);
+        if (_relayoutRaf) window.cancelAnimationFrame(_relayoutRaf);
+        _relayoutRaf = window.requestAnimationFrame(run);
     } else {
         run();
     }
@@ -456,7 +463,7 @@ function _measureGroupContentWidth(el, btnW, gapPx) {
  *  ``rows`` may be passed in by ``relayoutSegments`` (which has
  *  already queried them); falls back to a fresh querySelectorAll
  *  for callers that don't have a row list handy. */
-function applyPerGroupSegmentColumns(rows) {
+function applyPerGroupSegmentColumns(rows, vowelsEl, vowelsCS, vowelsFloating) {
     const grid = nodes.segGrid;
     if (!grid) return;
     if (!rows) rows = [...grid.querySelectorAll(".seg-row")];
@@ -477,9 +484,15 @@ function applyPerGroupSegmentColumns(rows) {
     // no horizontal space away from them; subtracting its width would
     // collapse maxCols to 1 and stack every button vertically even
     // though the pane is wide.
-    const vowelsEl = grid.querySelector(".seg-vowels");
-    const vowelsCS = vowelsEl ? window.getComputedStyle(vowelsEl) : null;
-    const vowelsFloating = Boolean(vowelsCS && vowelsCS.cssFloat !== "none");
+    if (vowelsEl === undefined) {
+        vowelsEl = grid.querySelector(".seg-vowels");
+    }
+    if (vowelsCS === undefined) {
+        vowelsCS = vowelsEl ? window.getComputedStyle(vowelsEl) : null;
+    }
+    if (vowelsFloating === undefined) {
+        vowelsFloating = Boolean(vowelsCS && vowelsCS.cssFloat !== "none");
+    }
     const vowelsMarginLeft = vowelsCS
         ? (parseFloat(vowelsCS.marginLeft) || 0)
         : 0;
@@ -497,14 +510,21 @@ function applyPerGroupSegmentColumns(rows) {
     const groupCols = callBridge(
         "best_segment_n_cols_for_groups", sizes, maxCols,
     );
+    const btnWStr = String(btnW);
     for (let i = 0; i < rows.length; i++) {
-        rows[i].style.display = "grid";
+        const row = rows[i];
+        const colsStr = String(groupCols[i]);
+        if (row.dataset.cols === colsStr && row.dataset.btnW === btnWStr) {
+            continue;
+        }
+        row.style.display = "grid";
         // Fixed tracks (not minmax-to-max-content): all seg-buttons
         // are the same width by design; wide glyphs shrink via the
         // rasterizer rather than letting their column expand and
         // breaking the matrix alignment.
-        rows[i].style.gridTemplateColumns =
-            `repeat(${groupCols[i]}, ${btnW}px)`;
+        row.style.gridTemplateColumns = `repeat(${colsStr}, ${btnWStr}px)`;
+        row.dataset.cols = colsStr;
+        row.dataset.btnW = btnWStr;
     }
 }
 
@@ -518,7 +538,7 @@ function applyPerGroupSegmentColumns(rows) {
  * INSIDE it (not as a sibling) to inherit the same content-area
  * padding and align with the consonant rows above.
  */
-function rebalanceSegmentSpillover() {
+function rebalanceSegmentSpillover(vowelsEl, vowelsFloating) {
     const grid = nodes.segGrid;
     if (!grid) return;
 
@@ -555,7 +575,17 @@ function rebalanceSegmentSpillover() {
     const btnW = _liveBtnWPx();
     const gapPx = _liveBtnGapPx();
     const groupNames = consonants.map((el) => el.dataset.group || "");
-    const heights = consonants.map((el) => el.offsetHeight);
+    // Include vertical margins in each group's height so the planner's
+    // fit check matches real rendered scrollHeight instead of firing
+    // spillover while a scrollbar still remains.
+    const heights = consonants.map((el) => {
+        const cs = window.getComputedStyle(el);
+        return Math.ceil(
+            el.offsetHeight
+            + (parseFloat(cs.marginTop) || 0)
+            + (parseFloat(cs.marginBottom) || 0),
+        );
+    });
     const widths = consonants.map(
         (el) => _measureGroupContentWidth(el, btnW, gapPx),
     );
@@ -566,26 +596,45 @@ function rebalanceSegmentSpillover() {
     // instead of summing them, silently underestimating total
     // height and skipping spillover that would fit. Desktop
     // passes chart_rect=None in this case (segment_grid.py:291).
-    const chartEl = grid.querySelector(".vowel-chart-group");
-    const vowelsEl = grid.querySelector(".seg-vowels");
-    const vowelsFloating =
-        vowelsEl && window.getComputedStyle(vowelsEl).cssFloat !== "none";
+    if (vowelsEl === undefined) {
+        vowelsEl = grid.querySelector(".seg-vowels");
+    }
+    if (vowelsFloating === undefined) {
+        vowelsFloating = Boolean(
+            vowelsEl && window.getComputedStyle(vowelsEl).cssFloat !== "none",
+        );
+    }
     let chartRect = null;
-    if (chartEl && vowelsFloating) {
+    if (vowelsEl && vowelsFloating) {
         const gridBox = grid.getBoundingClientRect();
-        const cBox = chartEl.getBoundingClientRect();
+        const vBox = vowelsEl.getBoundingClientRect();
+        const vCS = window.getComputedStyle(vowelsEl);
+        const vMarginBottom = parseFloat(vCS.marginBottom) || 0;
         chartRect = [
-            Math.round(cBox.left - gridBox.left - pad.left),
-            Math.round(cBox.top - gridBox.top - pad.top),
-            Math.round(cBox.width),
-            Math.round(cBox.height),
+            Math.round(vBox.left - gridBox.left - pad.left),
+            Math.round(vBox.top - gridBox.top - pad.top),
+            Math.round(vBox.width),
+            Math.round(vBox.height + vMarginBottom),
         ];
     }
-    // ``min_col_w`` matches what the desktop passes: the floor
-    // on a spillover column's width so a narrow pane still
-    // accepts at least one column. Use the canonical segment
-    // button stride.
-    const segBtnW = Math.round(btnW);
+    // ``min_col_w`` matches the desktop's half-width spillover column
+    // floor (``slot_col_w = max(1, (n_cols - 1) // 2) * BTN_W + BTN_GAP``)
+    // so both frontends pick balanced columns rather than cramped strips.
+    const nGridCols = Math.min(
+        SEG_GRID_MAX_COLS,
+        Math.max(1, Math.floor((paneW + gapPx) / (btnW + gapPx))),
+    );
+    const maxGroupBtns = Math.max(
+        1,
+        ...consonants.map((el) => el.querySelectorAll(".seg-btn").length),
+    );
+    const nColsForSlot = Math.min(nGridCols, maxGroupBtns);
+    const slotColW = Math.max(
+        Math.round(btnW),
+        Math.round(
+            Math.max(1, Math.floor((nColsForSlot - 1) / 2)) * btnW + gapPx,
+        ),
+    );
     const plan = callBridge(
         "plan_segment_layout",
         groupNames,
@@ -594,17 +643,24 @@ function rebalanceSegmentSpillover() {
         paneW,
         available,
         chartRect,
-        segBtnW,
+        slotColW,
     );
     if (!plan || plan.spillover_groups.length === 0) return;
-    // Surface the column count to CSS so the spillover region
-    // sizes its grid to ``repeat(N, 1fr)`` with the shared
-    // ``--seg-btn-gap`` between columns.
+    // Clamp the rendered track count to the columns actually occupied
+    // so spilling e.g. 2 groups into a 4-column budget doesn't leave
+    // empty trailing tracks that throw off spacing and alignment.
+    const usedCols = plan.spillover_column_assignment.length
+        ? Math.max(...plan.spillover_column_assignment) + 1
+        : 1;
+    const effectiveCols = Math.max(
+        1,
+        Math.min(plan.n_spillover_cols, usedCols),
+    );
     const spillover = existing || document.createElement("div");
     if (!existing) spillover.className = "seg-spillover";
     spillover.style.setProperty(
         "--seg-spillover-cols",
-        String(plan.n_spillover_cols),
+        String(effectiveCols),
     );
     grid.appendChild(spillover);
     // Walk spillover_groups in source order so the user reads

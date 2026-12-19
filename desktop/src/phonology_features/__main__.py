@@ -174,7 +174,7 @@ def _run_gui(argv: list[str]) -> int:
         SETTINGS_APP,
         SETTINGS_ORG,
     )
-    from phonology_shared.presentation.palette import set_theme
+    from phonology_shared.presentation.palette import ALLOWED_THEMES, set_theme
 
     _settings = QSettings(SETTINGS_ORG, SETTINGS_APP)
     # safe_read_setting defends against stale-pickled-enum SystemError
@@ -183,9 +183,12 @@ def _run_gui(argv: list[str]) -> int:
     # leaving the user with no in-app way to recover.
     from phonology_features._settings import SettingsKey, safe_read_setting
 
+    _fallback_theme = detect_system_theme()
     _seed_theme = safe_read_setting(
-        _settings, SettingsKey.THEME, detect_system_theme(), expected_type=str
+        _settings, SettingsKey.THEME, _fallback_theme, expected_type=str
     )
+    if _seed_theme not in ALLOWED_THEMES:
+        _seed_theme = _fallback_theme
     set_theme(_seed_theme)
     from phonology_features.gui.style_utils import (
         app_qss,

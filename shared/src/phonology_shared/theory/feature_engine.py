@@ -412,18 +412,19 @@ class FeatureEngine:
         )
 
     @cached_property
-    def _seg_value_tuples(self) -> dict[str, tuple[str, ...]]:
-        """``seg -> (val_for_feat0, val_for_feat1, ...)``.
+    def _seg_value_tuples(self) -> dict[str, tuple[tuple[str, ...], ...]]:
+        """``seg -> (tier_for_feat0, tier_for_feat1, ...)``.
 
-        Only consumed by :py:meth:`segment_distance`,
-        :py:meth:`find_nearest_segments`, and
-        :py:meth:`get_inventory_stats`. Lazy because the analysis pane
-        and geometry analyzer never touch it.
+        Tier-true (reads :py:attr:`_sequences_raw`) so a contour
+        segment like diphthong ``/aɪ̯/`` with ``High=('−','+')`` does
+        not read as distance 0 from monophthong ``/ɑ/``. Consumed by
+        :py:meth:`segment_distance`, :py:meth:`find_nearest_segments`,
+        and :py:meth:`get_inventory_stats`.
         """
         features = self._inventory.features
         return {
-            seg: tuple(feats.get(f, "0") for f in features)
-            for seg, feats in self._inventory.segments.items()
+            seg: tuple(seqs.get(f, ("0",)) for f in features)
+            for seg, seqs in self._sequences_raw.items()
         }
 
     @cached_property
@@ -746,6 +747,20 @@ class FeatureEngine:
         )
         ordered_pairs = [candidate_pairs[i] for i in order]
         n = n_candidates
+        # Track mutually-exclusive polarity siblings so selecting
+        # (f, '+') immediately bans (f, '-') in the same subtree (and
+        # vice versa). Without this, wildcard searches with many
+        # all-'0' features explore exponentially many contradictory
+        # covers only to discard them at the leaf.
+        conflict_mask = [0] * n
+        feat_first_bit: dict[str, int] = {}
+        for i, (feat, _val) in enumerate(ordered_pairs):
+            other = feat_first_bit.get(feat)
+            if other is None:
+                feat_first_bit[feat] = i
+            else:
+                conflict_mask[i] |= 1 << other
+                conflict_mask[other] |= 1 << i
         all_remaining = [0] * (n + 1)
         for i in range(n - 1, -1, -1):
             all_remaining[i] = all_remaining[i + 1] | (1 << i)
@@ -761,26 +776,19 @@ class FeatureEngine:
             }
 
         # ``uncovered`` threads the still-unsatisfied excluder masks
-        # down the recursion: choosing a candidate filters out every
-        # mask it covers, so satisfaction is "is the list empty" and
-        # the feasibility prunes scan only constraints that can still
-        # fail. The previous shape rescanned the full excluder list
-        # three times per node, which made wildcard single-segment
-        # clicks cost seconds on dense inventories.
+        # down the recursion, and ``allowed_bits`` clears sibling
+        # polarity bits whenever a feature is picked so contradictory
+        # bundles are never explored.
         def backtrack(
-            idx: int, depth: int, chosen_bits: int, uncovered: list[int]
+            idx: int,
+            depth: int,
+            chosen_bits: int,
+            uncovered: list[int],
+            allowed_bits: int,
         ) -> bool:
             nonlocal best_size
             if not uncovered:
                 bundle = _bits_to_bundle(chosen_bits)
-                if len(bundle) < depth:
-                    # The cover chose BOTH polarities of one feature.
-                    # That conjunction is not expressible in the
-                    # single-valued bundle language (the dict would
-                    # keep whichever pair came last and the emitted
-                    # bundle would over-match), so reject the cover
-                    # and keep searching; it must not set best_size.
-                    return True
                 if best_size is None or depth < best_size:
                     best_size = depth
                     results.clear()
@@ -793,23 +801,30 @@ class FeatureEngine:
             if idx >= n:
                 return True
             # ``uncovered`` masks are disjoint from ``chosen_bits``
-            # by construction, so feasibility only needs the
-            # remaining candidate bits.
-            remaining_bits = all_remaining[idx]
+            # by construction, so feasibility only needs remaining
+            # non-conflicting candidate bits.
+            remaining_bits = all_remaining[idx] & allowed_bits
             for eb in uncovered:
                 if not (eb & remaining_bits):
                     return True
             bit = 1 << idx
-            still = [eb for eb in uncovered if not (eb & bit)]
-            if not backtrack(idx + 1, depth + 1, chosen_bits | bit, still):
-                return False
-            remaining_without = all_remaining[idx + 1]
+            if allowed_bits & bit:
+                still = [eb for eb in uncovered if not (eb & bit)]
+                if not backtrack(
+                    idx + 1,
+                    depth + 1,
+                    chosen_bits | bit,
+                    still,
+                    allowed_bits & ~conflict_mask[idx],
+                ):
+                    return False
+            remaining_without = all_remaining[idx + 1] & allowed_bits
             for eb in uncovered:
                 if not (eb & remaining_without):
                     return True
-            return backtrack(idx + 1, depth, chosen_bits, uncovered)
+            return backtrack(idx + 1, depth, chosen_bits, uncovered, allowed_bits)
 
-        backtrack(0, 0, 0, excluder_bits)
+        backtrack(0, 0, 0, excluder_bits, all_remaining[0])
         frozen = tuple(MappingProxyType(b) for b in results)
         # Only memoize complete searches. A capped search returns a
         # truncated tuple; caching it would poison later calls made
@@ -1097,14 +1112,20 @@ class FeatureEngine:
         minus_segs = self.minus_segs
         smallest_class: frozenset[str] = self._all_segments
         if mode is MatchMode.WILDCARD:
-            # Wildcard (f, +) candidate exists iff no member of S is
-            # explicitly -f; its extent rules out only the explicit
-            # -f segments. Same shape for the (-) side.
+            # Intersect only FORCED (single-polarity) wildcard
+            # candidates, using the exclusive sets that wildcard
+            # matching subtracts. When every member of S is '0' on a
+            # feature, both polarities are mutually exclusive
+            # candidates; intersecting BOTH would pretend a single-
+            # valued bundle can require +f and -f at once and could
+            # yield a bogus empty addition set.
             for feat in self._inventory.features:
-                if not (selected & minus_segs[feat]):
-                    smallest_class -= minus_segs[feat]
-                if not (selected & plus_segs[feat]):
-                    smallest_class -= plus_segs[feat]
+                has_p = bool(selected & plus_segs[feat])
+                has_m = bool(selected & minus_segs[feat])
+                if has_p and not has_m:
+                    smallest_class -= self._minus_excl[feat]
+                elif has_m and not has_p:
+                    smallest_class -= self._plus_excl[feat]
         else:
             for feat, val in self._strict_candidate_constraints(selected):
                 if val == "+":

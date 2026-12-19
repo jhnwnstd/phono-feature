@@ -786,22 +786,61 @@ dialog input[type="text"]:focus-visible {
    .seg-group gets an inline grid-column assignment. */
 .seg-spillover {
   display: grid;
-  grid-template-columns: repeat(var(--seg-spillover-cols, 2), 1fr);
-  column-gap: var(--seg-btn-gap);
+  grid-template-columns: repeat(
+    var(--seg-spillover-cols, 2), minmax(0, max-content)
+  );
+  column-gap: var(--space-xl);
   row-gap: 0;
   margin-top: 0;
+  align-items: start;
   justify-content: start;
 }
 
-/* Narrow-window collapse. 900px literal is pinned to layout.COLLAPSE_W
+/* Tactile press feedback & crisp short transitions for interactive
+   buttons. Suppressed automatically by html[data-swapping] and
+   @media (prefers-reduced-motion: reduce). */
+.seg-btn,
+.feat-btn,
+.panel-clear-btn,
+.panel-undo-btn,
+.panel-action-btn,
+.analysis-action-btn,
+.toolbar button:not(:disabled) {
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform 65ms cubic-bezier(0.2, 0, 0, 1),
+    background-color 80ms ease-out,
+    border-color 80ms ease-out,
+    color 80ms ease-out;
+}
+.seg-btn:active:not(:disabled),
+.feat-btn:active:not(:disabled) {
+  transform: scale(0.94);
+}
+.toolbar button:active:not(:disabled),
+.panel-clear-btn:active:not(:disabled),
+.panel-undo-btn:active:not(:disabled),
+.panel-action-btn:active:not(:disabled),
+.analysis-action-btn:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+/* Narrow-window collapse. 1056px literal is pinned to layout.COLLAPSE_W
    by test_pane_distribution.py (media queries can't read CSS vars). */
-@media (max-width: 900px) {
+@media (max-width: 1056px) {
   .grid {
     grid-template-columns: 1fr;
     overflow: auto;
   }
   .seg-spillover { grid-template-columns: 1fr; }
   .seg-spillover > .seg-group { grid-column: 1 !important; }
+  .seg-vowels {
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
 }
 
 .panel {
@@ -821,7 +860,7 @@ dialog input[type="text"]:focus-visible {
 /* layout.FEAT_MIN_W floor: fits two MIN_FEAT_CARD_W columns + chrome.
    Relaxed under the COLLAPSE_W media query. */
 #feat-panel { min-width: var(--feat-min-w); }
-@media (max-width: 900px) {
+@media (max-width: 1056px) {
   #feat-panel {
     min-width: 0;
   }
@@ -972,6 +1011,19 @@ dialog input[type="text"]:focus-visible {
    pane below the chart (the wide-layout JS grid collapses at this
    size). !important beats the inline grid the JS pass sets. */
 @media (max-width: 600px) {
+  .seg-vowels {
+    max-width: 100%;
+    margin-left: 0;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+  .seg-group {
+    margin-bottom: max(4px, calc(var(--seg-group-gap) * 0.75));
+  }
+  .seg-row {
+    justify-content: flex-start;
+    gap: var(--space-xs);
+  }
   #seg-grid .seg-row {
     display: flex !important;
   }
@@ -1317,10 +1369,12 @@ body[data-input="mouse"] .seg-btn:not([data-state="selected"]):not([data-state="
    solver shrinks its row-width demand via
    ``chart_style.effective_button_width_px`` so a wide pill reserves
    exactly what its dense-tier buttons draw. */
-.vowel-chart-cell-pair[data-cell-density="dense"] > .seg-btn {
+.vowel-chart-cell-pair[data-cell-density="dense"] > .seg-btn,
+.vowel-chart-cell-contrast-set[data-cell-density="dense"] > .seg-btn {
   width: var(--vowel-cell-dense-w, 27px);
 }
-.vowel-chart-cell-pair[data-cell-density="ultra"] > .seg-btn {
+.vowel-chart-cell-pair[data-cell-density="ultra"] > .seg-btn,
+.vowel-chart-cell-contrast-set[data-cell-density="ultra"] > .seg-btn {
   width: var(--vowel-cell-ultra-w, 22px);
 }
 /* Runtime slot clamp: main.js sets --cell-btn-h when the row slot is
@@ -1714,8 +1768,6 @@ body[data-input="mouse"] .vowel-capsule > .seg-btn:not([data-state="selected"]):
   color: var(--text-dim);
   font-weight: bold;
   cursor: pointer;
-  transition: background 80ms ease-out, border-color 80ms ease-out,
-    color 80ms ease-out;
 }
 .feat-btn[data-polarity="+"][data-active="true"] {
   background: var(--plus-bg);
@@ -1854,6 +1906,10 @@ body[data-input="mouse"] .feat-btn[data-polarity="-"]:hover {
   cursor: pointer;
   white-space: nowrap;
   flex-shrink: 0;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
 }
 .analysis-tab:hover:not([aria-selected="true"]):not(:disabled) {
   color: var(--text);

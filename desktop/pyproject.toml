@@ -57,6 +57,14 @@ dev = [
     "flake8>=7",
     "flake8-bugbear>=24",
     "build>=1",
+    # Type-check against working stubs. PyQt6 6.12's generated stubs
+    # type every QWidget parent (``__init__``, ``setParent``,
+    # ``installEventFilter``) as ``typing.Self``, so mypy rejects
+    # ordinary parenting with ~33 false errors. Runtime is fine on
+    # 6.12, so the cap lives here (dev only) and end-user installs
+    # still get the latest PyQt6. Lift it once upstream fixes the
+    # stubs.
+    "PyQt6<6.12",
 ]
 # Optional PanPhon-backed inventory bootstrap. Lazy-imported by
 # desktop/.../providers/panphon_provider.py; the New-inventory

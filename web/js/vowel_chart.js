@@ -35,15 +35,15 @@ import { _buildSegmentButton } from "./seg_button.js";
 function _silhouetteForDataWidth(sil, dwPx) {
     if (!sil || dwPx <= 0) return sil;
     const extentPx = sil.cell_outer_extent_px || 0;
-    if (extentPx === 0) return sil;
     const extentNorm = extentPx / dwPx;
     // Per-side extents: the outline-growth pass reserves the front
     // and back edges independently (a wide back-edge group must
     // not float the front edge away from single-button front
     // cells). 0 / absent means "mirror the back extent", which is
     // the historical symmetric payload.
-    const frontExtentNorm = (sil.front_cell_outer_extent_px || 0) > 0
-        ? sil.front_cell_outer_extent_px / dwPx
+    const frontExtentPx = sil.front_cell_outer_extent_px || 0;
+    const frontExtentNorm = frontExtentPx > 0
+        ? frontExtentPx / dwPx
         : extentNorm;
     const corners = _cornersFromAnchors({
         front_anchor_at_top: sil.front_anchor_at_top ?? sil.top_left,
@@ -164,6 +164,69 @@ function _roundedSilhouettePolygonPoints(sil, radiusFrac, segmentsPerCorner) {
         }
     }
     return points.join(", ");
+}
+
+/** Mirror of ``silhouette_left_at_y`` in
+ *  ``shared/.../chart/vowel_space_geometry/silhouette.py``: return
+ *  the silhouette's left edge x (normalised ``[0, 1]``) at ``chartY``,
+ *  accounting for top-left and bottom-left rounded-corner insets so
+ *  row labels track the live ``dw``-adjusted silhouette edge. */
+function _silhouetteLeftAtY(sil, chartY, cornerRadiusFrac) {
+    const spanY = sil.bottom_y - sil.top_y;
+    if (spanY <= 0) return sil.top_left;
+    const y = Math.max(sil.top_y, Math.min(sil.bottom_y, chartY));
+    const canonical = sil.top_left
+        + (sil.bottom_left - sil.top_left) * ((y - sil.top_y) / spanY);
+
+    // Top-left corner.
+    const tlDxOut = sil.bottom_left - sil.top_left;
+    const tlDyOut = sil.bottom_y - sil.top_y;
+    const tlLenOut = Math.hypot(tlDxOut, tlDyOut) || 1.0;
+    const tlDxOutNorm = tlDxOut / tlLenOut;
+    const tlDyOutNorm = tlDyOut / tlLenOut;
+    const tlROut = Math.min(cornerRadiusFrac, tlLenOut * 0.45);
+    const tlROutY = tlROut * tlDyOutNorm;
+
+    const tlDxIn = sil.top_right - sil.top_left;
+    const tlLenIn = Math.abs(tlDxIn) || 1.0;
+    const tlRIn = Math.min(cornerRadiusFrac, tlLenIn * 0.45);
+
+    const dyTop = y - sil.top_y;
+    if (dyTop >= 0 && dyTop < tlROutY && tlROutY > 0) {
+        const t = Math.max(0.0, Math.min(1.0, Math.sqrt(dyTop / tlROutY)));
+        const omt = 1.0 - t;
+        const xIn = sil.top_left + tlRIn;
+        const xCurr = sil.top_left;
+        const xOut = sil.top_left + tlROut * tlDxOutNorm;
+        const xCorner = omt * omt * xIn + 2.0 * omt * t * xCurr + t * t * xOut;
+        return Math.max(canonical, xCorner);
+    }
+
+    // Bottom-left corner.
+    const blDxIn = sil.top_left - sil.bottom_left;
+    const blDyIn = sil.top_y - sil.bottom_y;
+    const blLenIn = Math.hypot(blDxIn, blDyIn) || 1.0;
+    const blDxInNorm = blDxIn / blLenIn;
+    const blDyInNorm = blDyIn / blLenIn;
+    const blRIn = Math.min(cornerRadiusFrac, blLenIn * 0.45);
+    const blRInYAbs = Math.abs(blRIn * blDyInNorm);
+
+    const blDxOut = sil.bottom_right - sil.bottom_left;
+    const blLenOut = Math.abs(blDxOut) || 1.0;
+    const blROut = Math.min(cornerRadiusFrac, blLenOut * 0.45);
+
+    const dyBot = sil.bottom_y - y;
+    if (dyBot >= 0 && dyBot < blRInYAbs && blRInYAbs > 0) {
+        const omt = Math.max(0.0, Math.min(1.0, Math.sqrt(dyBot / blRInYAbs)));
+        const t = 1.0 - omt;
+        const xIn = sil.bottom_left + blRIn * blDxInNorm;
+        const xCurr = sil.bottom_left;
+        const xOut = sil.bottom_left + blROut;
+        const xCorner = omt * omt * xIn + 2.0 * omt * t * xCurr + t * t * xOut;
+        return Math.max(canonical, xCorner);
+    }
+
+    return canonical;
 }
 
 // Update the flush + outset silhouette polygons on ``dataEl`` and the
@@ -359,6 +422,7 @@ export function _buildVowelChart(chart) {
     outlineSvg.appendChild(outlinePoly);
     dataEl.appendChild(outlineSvg);
 
+    const rowLabels = [];
     const sil = chart.silhouette;
     if (sil) {
         const shape = sil.shape || chart.shape || "trapezoid";
@@ -391,6 +455,10 @@ export function _buildVowelChart(chart) {
                 dataEl, outlinePoly, shape, radiusFrac,
                 silAdj, silDraw, dw, dh, insetPx,
             });
+            for (const { el, labelY } of rowLabels) {
+                const leftNorm = _silhouetteLeftAtY(silAdj, labelY, radiusFrac);
+                el.style.setProperty("--row-left", leftNorm.toFixed(5));
+            }
             guidePath.setAttribute("d", _buildGuidePath({
                 guideCols, guideRows, guideColumnSamples, silAdj, dw,
             }));
@@ -455,6 +523,7 @@ export function _buildVowelChart(chart) {
             : row.chart_y;
         rowLabel.style.setProperty("--row-y", String(labelY));
         rowLabel.style.setProperty("--row-left", leftNorm.toFixed(5));
+        rowLabels.push({ el: rowLabel, labelY });
         dataEl.appendChild(rowLabel);
     }
     // Interior guides: ONE SVG <path> with horizontal row subpaths
@@ -795,6 +864,7 @@ function _buildVowelCellContrastSet(segs, grid, spans) {
         // ``[v1][BASE][v2]`` reads left-to-right in the flex row.
         cell.className =
             "vowel-chart-cell vowel-chart-cell-contrast-set vowel-capsule";
+        _applyHorizontalDensity(cell, segs.length);
         const ordered = segs
             .map((seg, i) => ({ seg, col: coords[i][0] }))
             .sort((a, b) => a.col - b.col);

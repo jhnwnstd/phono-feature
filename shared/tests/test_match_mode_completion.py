@@ -298,3 +298,35 @@ def test_empty_input_returns_already_with_empty_bundles(
     assert result.status == "already_natural_class"
     assert result.selected_minimal_bundles == ()
     assert result.additions == ()
+
+
+def test_wildcard_completion_skips_all_zero_conflicting_feature() -> None:
+    """When a feature is ``"0"`` on every selected segment, both
+    ``(f, "+")`` and ``(f, "-")`` are wildcard candidates; intersecting
+    both would collapse the completion to a false empty addition set.
+    Only forced single-polarity candidates constrain the smallest
+    containing class."""
+    inv = Inventory.from_grid(
+        name="all_zero_completion",
+        features=["F", "Z"],
+        segments={
+            "a": {"F": "+", "Z": "0"},
+            "b": {"F": "+", "Z": "0"},
+            "c": {"F": "+", "Z": "+"},
+            "e": {"F": "+", "Z": "-"},
+            "d": {"F": "-", "Z": "-"},
+        },
+    )
+    eng = FeatureEngine(inv)
+    is_nc, _ = eng.is_natural_class(["a", "b"], mode=MatchMode.WILDCARD)
+    assert not is_nc
+    res = eng.complete_to_minimal_natural_class(
+        ["a", "b"], mode=MatchMode.WILDCARD
+    )
+    assert res.status == "one_minimal_completion"
+    assert res.additions != ((),)
+    assert set(res.additions[0]) == {"c", "e"}
+    # The returned class must itself be a wildcard natural class.
+    completed = sorted(["a", "b", *res.additions[0]])
+    completed_ok, _ = eng.is_natural_class(completed, mode=MatchMode.WILDCARD)
+    assert completed_ok

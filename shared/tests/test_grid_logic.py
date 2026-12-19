@@ -826,3 +826,13 @@ def test_grid_to_inventory_still_rejects_malformed_contour_metadata():
             cells=[["+"]],
             metadata={"segment_sequences": {"mb": ["+", "-"]}},
         )
+
+
+def test_validate_new_feature_label_rejects_canonical_and_alias_collision():
+    """Case variants and known aliases of an existing feature collide
+    after ``normalize_feature_key`` and must be rejected up front."""
+    with pytest.raises(ValueError):
+        validate_new_feature_label("voice", ["Voice"])
+    with pytest.raises(ValueError):
+        validate_new_feature_label("voiced", ["Voice"])
+    assert validate_new_feature_label("Voicing", ["Voice"]) == "Voicing"

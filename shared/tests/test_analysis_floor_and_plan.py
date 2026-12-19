@@ -355,3 +355,43 @@ def test_plan_mismatched_input_lengths_raises() -> None:
             chart_rect=None,
             min_col_w=100,
         )
+
+
+def test_plan_avoids_lonely_two_group_tail() -> None:
+    """When only the final 2 groups can spill (earlier groups are too
+    wide for any spillover column), the planner keeps everything
+    stacked vertically instead of tacking a lonely 2-group horizontal
+    row onto the bottom."""
+    names = _names(6)
+    plan = L.plan_seg_layout(
+        names,
+        _heights([100, 100, 100, 100, 40, 40]),
+        [400, 400, 400, 400, 80, 80],
+        pane_w=600,
+        pane_h=450,
+        chart_rect=None,
+        min_col_w=150,
+    )
+    assert plan.main_groups == tuple(names)
+    assert plan.spillover_groups == ()
+    assert plan.n_spillover_cols == 0
+
+
+def test_plan_steps_down_columns_for_wide_groups() -> None:
+    """When max column counts (4 and 3) are too narrow for a spilled
+    group, the planner steps down to fewer, wider columns (2) so a
+    balanced multi-row block still fits."""
+    names = _names(6)
+    plan = L.plan_seg_layout(
+        names,
+        _heights([100, 100, 50, 50, 50, 50]),
+        [300, 300, 300, 100, 100, 100],
+        pane_w=800,
+        pane_h=320,
+        chart_rect=None,
+        min_col_w=150,
+        max_spillover_cols=4,
+    )
+    assert plan.n_spillover_cols == 2
+    assert len(plan.spillover_groups) == 4
+    assert len(plan.spillover_groups) > plan.n_spillover_cols

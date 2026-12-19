@@ -28,21 +28,18 @@ from phonology_shared.presentation.layout import ANALYSIS_MIN_VISIBLE_ROWS
 from phonology_shared.presentation.mode_logic import VALIDATION_REPORT_HEADING
 from phonology_shared.presentation.palette import C
 
+# Imported eagerly (not under TYPE_CHECKING): the renderer branches on
+# both at runtime (contrast buckets, wildcard vs. strict labels).
+from phonology_shared.theory.feature_engine import (
+    FeatureCategory,
+    MatchMode,
+)
+
 if TYPE_CHECKING:
     from phonology_shared.theory.feature_engine import (
         FeatureEngine,
-        MatchMode,
         NaturalClassCompletion,
     )
-
-# Imported eagerly (not under TYPE_CHECKING) because the renderer
-# branches on it at runtime to pick wildcard vs. strict labels.
-from phonology_shared.theory.feature_engine import (
-    FeatureCategory,
-)
-from phonology_shared.theory.feature_engine import (  # noqa: E402
-    MatchMode as _MatchMode,
-)
 
 # ``FeatureCategory`` partitions the seven-way selection classification
 # into the two blocks the Contrasts tab renders. Both polarities reached
@@ -178,10 +175,10 @@ _WILDCARD_SPEC_LABEL_SINGULAR = "Minimal compatible specification"
 _WILDCARD_SPEC_LABEL_PLURAL = "Minimal compatible specifications"
 
 
-def _spec_labels(mode: "MatchMode") -> tuple[str, str]:
+def _spec_labels(mode: MatchMode) -> tuple[str, str]:
     """Return ``(singular, plural)`` heading labels for a spec
     list rendered under ``mode``."""
-    if mode is _MatchMode.WILDCARD:
+    if mode is MatchMode.WILDCARD:
         return _WILDCARD_SPEC_LABEL_SINGULAR, _WILDCARD_SPEC_LABEL_PLURAL
     return _STRICT_SPEC_LABEL_SINGULAR, _STRICT_SPEC_LABEL_PLURAL
 
@@ -275,7 +272,7 @@ def _order_specs_for_scan(
 def _render_spec_list(
     specs: Sequence[Mapping[str, str]],
     *,
-    mode: "MatchMode" = _MatchMode.STRICT,
+    mode: MatchMode = MatchMode.STRICT,
     rows_per_column: int | None = None,
 ) -> str:
     """Render minimal feature specifications, numbered.
@@ -335,7 +332,7 @@ def _render_spec_list(
 def _render_completion_specs(
     bundles: Sequence[Mapping[str, str]],
     *,
-    mode: "MatchMode" = _MatchMode.STRICT,
+    mode: MatchMode = MatchMode.STRICT,
     rows_per_column: int | None = None,
 ) -> str:
     """Render the minimal specs of a completion under ``mode``.
@@ -486,7 +483,7 @@ def compute_contrastive(
 def _render_completion_body(
     completion: NaturalClassCompletion,
     *,
-    mode: "MatchMode" = _MatchMode.STRICT,
+    mode: MatchMode = MatchMode.STRICT,
     rows_per_column: int | None = None,
 ) -> str:
     """Class-pane content for a single selection's completion under
@@ -509,7 +506,7 @@ def _render_completion_body(
     additions = completion.additions[0]
     n = len(additions)
     chips = _segment_chip_strip(additions, TagColor.NEUTRAL)
-    if mode is _MatchMode.WILDCARD:
+    if mode is MatchMode.WILDCARD:
         return (
             f"<p><b>{n} {_plural(n, 'segment')} needed for a natural "
             f"class under underspecified matching:</b></p>"
@@ -749,11 +746,11 @@ def _wildcard_badge() -> str:
     return f"<p>{_tag('underspecified matching', TagColor.NEUTRAL)}</p>"
 
 
-def _with_mode_badge(body: str, mode: "MatchMode") -> str:
+def _with_mode_badge(body: str, mode: MatchMode) -> str:
     """Prefix ``body`` with the wildcard badge under wildcard mode, and
     return ``body`` unchanged under strict. One home for the badge rule
     shared by the SEG and FEAT Class tabs."""
-    if mode is _MatchMode.WILDCARD:
+    if mode is MatchMode.WILDCARD:
         return _wildcard_badge() + body
     return body
 
@@ -762,7 +759,7 @@ def render_class_tab_seg(
     segs: list[str],
     completion: NaturalClassCompletion,
     *,
-    mode: "MatchMode" = _MatchMode.STRICT,
+    mode: MatchMode = MatchMode.STRICT,
     rows_per_column: int | None = None,
 ) -> str:
     """Class tab content for SEG mode under ``mode``.
@@ -793,7 +790,7 @@ def render_class_tab_feat(
     feature_dict: dict[str, str],
     matching: list[str],
     *,
-    mode: "MatchMode" = _MatchMode.STRICT,
+    mode: MatchMode = MatchMode.STRICT,
 ) -> str:
     """Class tab content for FEAT mode under ``mode``. It lists the
     matching segments (the result of the query) and their count.

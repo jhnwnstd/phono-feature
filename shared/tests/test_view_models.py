@@ -621,9 +621,9 @@ def test_contrasts_tab_pair_shows_feature_distance(
     # /b/ vs /p/ in Hayes differ only in Voice (or a small count).
     dist_bp = engine.segment_distance("b", "p")
     unit_bp = "feature" if dist_bp == 1 else "features"
-    html_bp = summarize_segment_selection(engine, ["b", "p"])[
-        "analysis_tabs"
-    ]["contrasts"]
+    html_bp = summarize_segment_selection(engine, ["b", "p"])["analysis_tabs"][
+        "contrasts"
+    ]
     assert f"Feature distance: {dist_bp} {unit_bp}" in html_bp
 
     # Three-segment selection omits the pairwise distance line.
@@ -658,3 +658,36 @@ def test_contrasts_tab_pair_distance_singular_and_zero() -> None:
         "contrasts"
     ]
     assert "Feature distance: 0 features (identical)" in html_0
+
+
+def test_segment_distance_and_nearest_distinguish_contour_segments() -> None:
+    """A contour segment whose trajectory diverges from a plain segment
+    must report a non-zero distance (both in the engine and on the
+    Contrasts tab) rather than ``0 features (identical)``."""
+    from phonology_shared.data.inventory import Inventory
+
+    inv = Inventory.from_grid(
+        name="contour_dist",
+        features=["High", "Back"],
+        segments={
+            "a": {"High": "-", "Back": "+"},
+            "ai": {"High": "-", "Back": "+"},
+            "o": {"High": "-", "Back": "+"},
+        },
+        metadata={
+            "segment_sequences": {
+                "ai": {"High": ["-", "+"], "Back": ["+", "-"]}
+            }
+        },
+    )
+    engine = FeatureEngine(inv)
+    assert engine.segment_distance("a", "ai") == 2
+    assert engine.segment_distance("a", "o") == 0
+    nearest_a = dict(engine.find_nearest_segments("a", n=2))
+    assert nearest_a["o"] == 0
+    assert nearest_a["ai"] == 2
+    html = summarize_segment_selection(engine, ["a", "ai"])["analysis_tabs"][
+        "contrasts"
+    ]
+    assert "Feature distance: 2 features" in html
+    assert "identical" not in html
