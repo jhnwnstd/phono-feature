@@ -24,8 +24,6 @@ const NODE_IDS = Object.freeze({
     segGrid: "seg-grid",
     featList: "feat-list",
     segFilterBtn: "seg-filter-btn",
-    segFilterInput: "seg-filter-input",
-    featFilterInput: "feat-filter-input",
     segClassPopover: "seg-class-popover",
     segUndoBtn: "seg-undo-btn",
     segClearBtn: "seg-clear-btn",

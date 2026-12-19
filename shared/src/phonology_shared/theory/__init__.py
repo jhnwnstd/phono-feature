@@ -4,8 +4,8 @@
 """Phonological analysis engine.
 
 Reads :py:mod:`phonology_shared.data` inventories and answers analytical
-queries: natural classes, contrastive features, feature categories,
-feature-geometry inference. No display knowledge.
+queries: natural classes, contrastive features, and feature categories.
+No display knowledge.
 """
 
 from __future__ import annotations

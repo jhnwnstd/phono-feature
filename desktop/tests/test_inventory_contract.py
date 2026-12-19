@@ -26,7 +26,6 @@ from phonology_shared.data.inventory import (
     normalize_feature_bundle,
 )
 from phonology_shared.theory.feature_engine import FeatureEngine
-from phonology_shared.theory.geometry import GeometryAnalyzer
 
 from .conftest import close_editor_silent
 
@@ -1218,8 +1217,7 @@ def test_engine_seg_value_tuples_lazy() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Bundle search correctness, brush caching, and GeometryAnalyzer
-# per-run state isolation
+# Bundle search correctness and brush caching
 # ---------------------------------------------------------------------------
 def test_find_all_minimal_bundles_bitmask_matches_naive() -> None:
     """The bitmask hitting-set search must produce bundles that
@@ -1267,26 +1265,6 @@ def test_cell_brushes_cached_until_theme_changes() -> None:
     fg_c, _ = _cell_brushes("+")
     assert fg_c is not fg_a, "cache should rebuild after theme change"
     palette.set_theme("light")  # restore for other tests
-
-
-def test_geometry_analyzer_resets_between_runs() -> None:
-    """Calling ``analyze`` twice on the same analyzer used to leak
-    dependency entries from the first run. Now it clears first."""
-    eng = FeatureEngine.from_path(HAYES)
-    analyzer = GeometryAnalyzer(eng)
-    analyzer.analyze()
-    first_deps = dict(analyzer.dependencies)
-    # Poisoning with a fake entry pins the contract that analyze()
-    # clears stale state before each run rather than merging into it.
-    analyzer.dependencies["FakeFeature"] = {
-        "parent": "FakeParent",
-        "coverage": 1.0,
-        "p_value": 0.0,
-        "confidence": "high",
-    }
-    analyzer.analyze()
-    assert "FakeFeature" not in analyzer.dependencies
-    assert analyzer.dependencies == first_deps
 
 
 # ---------------------------------------------------------------------------
@@ -1419,41 +1397,6 @@ def testnormalize_feature_bundle_passes_when_no_collision() -> None:
     out = normalize_feature_bundle({"DelRel": "+", "Voice": "-"})
     assert out["delrel"] == "+"
     assert out["voice"] == "-"
-
-
-# ---------------------------------------------------------------------------
-# Geometry: confidence vocabulary and acyclicity
-# ---------------------------------------------------------------------------
-def test_geometry_confidence_uses_medium_not_moderate() -> None:
-    """Reviewer's #9: implementation drifted to 'moderate' while
-    tests / public docs say 'medium'. Standardize on 'medium'."""
-    eng = FeatureEngine.from_path(HAYES)
-    analyzer = GeometryAnalyzer(eng)
-    analyzer.analyze()
-    for dep in analyzer.get_dependency_summary():
-        assert dep["confidence"] in {
-            "high",
-            "medium",
-            "low",
-        }, f"unexpected confidence label: {dep['confidence']!r}"
-
-
-def test_geometry_tree_is_acyclic() -> None:
-    """The reviewer flagged that geometry acyclicity isn't tested.
-    Walk every node from the root and confirm no node is visited
-    twice (DFS with a visited set)."""
-    eng = FeatureEngine.from_path(HAYES)
-    analyzer = GeometryAnalyzer(eng)
-    root = analyzer.analyze()
-    visited: set[str] = set()
-
-    def walk(node) -> None:
-        assert node.feature not in visited, f"cycle detected at {node.feature}"
-        visited.add(node.feature)
-        for child in node.children:
-            walk(child)
-
-    walk(root)
 
 
 # ---------------------------------------------------------------------------

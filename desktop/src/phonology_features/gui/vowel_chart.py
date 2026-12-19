@@ -644,18 +644,20 @@ class VowelChartWidget(QWidget):
         # min == max is unconditional so wide-to-narrow swaps
         # shrink instead of leaving the widget unsized.
         chrome_w = VOWEL_LABEL_W + self._PAD_R
+        self._natural_total_w = geometry.natural_data_width_px + chrome_w
+        effective_w = max(VOWEL_CHART_W_FLOOR, self._natural_total_w)
         # The diphthong footer (label + chip strip) is reserved ON TOP
         # of the trapezoid's natural height, so the data area keeps its
         # full height and the vowel cells never get squeezed into
-        # overlap when the inventory has diphthongs.
+        # overlap when the inventory has diphthongs. Measure the footer
+        # at ``effective_w`` (not the stale pre-swap ``self.width()``)
+        # so wide↔narrow swaps reserve the right wrapped chip height.
         chrome_h = (
             self._TITLE_H
             + self._COL_HEADER_H
             + self._PAD_B
-            + self._footer_height()
+            + self._footer_height(target_w=effective_w)
         )
-        self._natural_total_w = geometry.natural_data_width_px + chrome_w
-        effective_w = max(VOWEL_CHART_W_FLOOR, self._natural_total_w)
         natural_total_h = max(
             REGION_CONSTRAINTS["vowel_chart"].min_h,
             geometry.natural_data_height_px + chrome_h,
@@ -1063,12 +1065,16 @@ class VowelChartWidget(QWidget):
         inset_norm = cs.VOWEL_SILHOUETTE_INSET_PX / dw if dw > 0 else 0.0
         return max(0, round((sil.bottom_left - inset_norm) * dw))
 
-    def _chip_strip_height(self) -> int:
+    def _chip_strip_height(self, target_w: int | None = None) -> int:
         """Vertical pixels the diphthong chip strip needs. Zero when
         the inventory has no diphthongs; otherwise the exact height
         the FlowLayout wraps into at the data-area width, so dense
         inventories (Korean PHOIBLE, 12 diphthongs) get precisely the
-        room they occupy and never overlap."""
+        room they occupy and never overlap.
+
+        Pass ``target_w`` when measuring ahead of a resize (e.g.
+        inside :py:meth:`_render_geometry`) so the wrap is measured at
+        the incoming width rather than a stale ``self.width()``."""
         if not self._diphthongs:
             return 0
         # The data-area width does not depend on the footer height (only
@@ -1078,7 +1084,8 @@ class VowelChartWidget(QWidget):
         # ``heightForWidth`` keeps the reserved height and the actual
         # wrapped lines in lock-step (the old grid estimate could disagree
         # with the built layout and overlap).
-        strip_w = max(0, self.width() - VOWEL_LABEL_W - self._PAD_R)
+        w = self.width() if target_w is None else target_w
+        strip_w = max(0, w - VOWEL_LABEL_W - self._PAD_R)
         # The strip starts at the trapezoid's bottom-left corner, so it is
         # narrower than the full data width. Measure the wrap at that
         # narrower width or dense inventories (Korean PHOIBLE, 12
@@ -1088,7 +1095,7 @@ class VowelChartWidget(QWidget):
             return SEG_BTN_H
         return max(SEG_BTN_H, self._chip_strip_layout.heightForWidth(strip_w))
 
-    def _footer_height(self) -> int:
+    def _footer_height(self, target_w: int | None = None) -> int:
         """Total height reserved below the trapezoid for the diphthong
         footer (the "Diphthongs" label + the chip strip). Zero for
         monophthong-only inventories. Reserved on top of the data
@@ -1096,7 +1103,11 @@ class VowelChartWidget(QWidget):
         if not self._diphthongs:
             return 0
         label_h = self._diphthong_label.sizeHint().height()
-        return label_h + self._FOOTER_GAP_PX + self._chip_strip_height()
+        return (
+            label_h
+            + self._FOOTER_GAP_PX
+            + self._chip_strip_height(target_w=target_w)
+        )
 
     def _data_area_rect(self) -> tuple[int, int, int, int]:
         """``(x, y, width, height)`` of the trapezoidal segment

@@ -9,7 +9,6 @@ PyQt6 GUI for the Segment & Feature Engine.
 from __future__ import annotations
 
 import os
-import unicodedata
 from collections import defaultdict
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
@@ -29,19 +28,18 @@ from PyQt6.QtGui import (
     QColor,
     QFont,
     QFontMetrics,
-    QKeyEvent,
     QMoveEvent,
     QPalette,
     QResizeEvent,
     QShowEvent,
 )
 from PyQt6.QtWidgets import (
+    QAbstractScrollArea,
     QApplication,
     QComboBox,
     QFrame,
     QHBoxLayout,
     QLabel,
-    QLineEdit,
     QMainWindow,
     QMenu,
     QPushButton,
@@ -169,21 +167,6 @@ _TOGGLE_BTN_SIZE = 32
 # Clear buttons inside the seg / feat pane headers; smaller than
 # toolbar so the header row stays compact.
 _CLEAR_BTN_H = 26
-_FILTER_MIN_W = 64
-_FILTER_MAX_W = 120
-
-
-class _FilterLineEdit(QLineEdit):
-    """Compact filter input where Escape clears text and unfocuses."""
-
-    def keyPressEvent(self, a0: QKeyEvent | None) -> None:
-        if a0 is not None and a0.key() == Qt.Key.Key_Escape:
-            if self.text():
-                self.clear()
-            self.clearFocus()
-            a0.accept()
-            return
-        super().keyPressEvent(a0)
 
 
 class MainWindow(QMainWindow):
@@ -652,16 +635,6 @@ class MainWindow(QMainWindow):
         self.undo_seg_btn.setToolTip("Restore the selection before Clear")
         self.undo_seg_btn.clicked.connect(self._undo_clear)
         self.undo_seg_btn.hide()
-        self.seg_filter_input = _FilterLineEdit(container)
-        self.seg_filter_input.setPlaceholderText("Filter...")
-        self.seg_filter_input.setClearButtonEnabled(True)
-        self.seg_filter_input.setAccessibleName("Filter segments")
-        self.seg_filter_input.setFixedHeight(_CLEAR_BTN_H)
-        self.seg_filter_input.setMinimumWidth(_FILTER_MIN_W)
-        self.seg_filter_input.setMaximumWidth(_FILTER_MAX_W)
-        self.seg_filter_input.setFont(QFont("Noto Sans", 9))
-        set_css(self.seg_filter_input, ThemeController.filter_input_style())
-        self.seg_filter_input.textChanged.connect(self._on_seg_filter_changed)
         # Class-visibility filter. A single header button (not a +/-
         # per class label) opens a checkable menu of the loaded
         # inventory's classes so the user can hide ones they are not
@@ -678,7 +651,6 @@ class MainWindow(QMainWindow):
         self.seg_filter_btn.clicked.connect(self._open_class_filter_menu)
         header.addWidget(self._seg_title)
         header.addStretch()
-        header.addWidget(self.seg_filter_input)
         header.addWidget(self.seg_filter_btn)
         header.addWidget(self.undo_seg_btn)
         header.addWidget(self.clear_seg_btn)
@@ -866,18 +838,6 @@ class MainWindow(QMainWindow):
         self.undo_feat_btn.setToolTip("Restore the selection before Clear")
         self.undo_feat_btn.clicked.connect(self._undo_clear)
         self.undo_feat_btn.hide()
-        self.feat_filter_input = _FilterLineEdit(container)
-        self.feat_filter_input.setPlaceholderText("Filter...")
-        self.feat_filter_input.setClearButtonEnabled(True)
-        self.feat_filter_input.setAccessibleName("Filter features")
-        self.feat_filter_input.setFixedHeight(_CLEAR_BTN_H)
-        self.feat_filter_input.setMinimumWidth(_FILTER_MIN_W)
-        self.feat_filter_input.setMaximumWidth(_FILTER_MAX_W)
-        self.feat_filter_input.setFont(QFont("Noto Sans", 9))
-        set_css(self.feat_filter_input, ThemeController.filter_input_style())
-        self.feat_filter_input.textChanged.connect(
-            self._on_feat_filter_changed
-        )
         header.addWidget(self._feat_title)
         # Wildcard toggle sits adjacent to the FEATURES label so the
         # natural-class-policy control reads as part of the panel's
@@ -885,7 +845,6 @@ class MainWindow(QMainWindow):
         # button to the far right.
         header.addWidget(self._match_mode_btn)
         header.addStretch()
-        header.addWidget(self.feat_filter_input)
         header.addWidget(self.undo_feat_btn)
         header.addWidget(self.clear_feat_btn)
         vlay.addLayout(header)
@@ -1206,12 +1165,6 @@ class MainWindow(QMainWindow):
         """
         self._mode_ctrl.reset_saved_state()
         self._clear_undo_reset()
-        # Reset panel filters on inventory load so stale queries from
-        # the previous inventory never hide new segments or features.
-        for filt in (self.seg_filter_input, self.feat_filter_input):
-            filt.blockSignals(True)
-            filt.clear()
-            filt.blockSignals(False)
         # Status-bar "Source" affordance: the session classified it from
         # ``metadata.source`` during load_inventory (URL/DOI link, plain
         # citation, or none). Read it rather than reclassify.
@@ -1487,7 +1440,6 @@ class MainWindow(QMainWindow):
         # forced them there); without re-running the analysis they would
         # render neutral instead of their MATCHED/UNMATCHED/SUGGESTED
         # state until the next unrelated interaction.
-        self._apply_seg_filter()
         self._mode_ctrl.refresh_analysis()
 
     @staticmethod
@@ -1638,7 +1590,6 @@ class MainWindow(QMainWindow):
         )
         self._refresh_other_card(unknown_active)
         self._redistribute_feature_cards(active_feature_set)
-        self._apply_feat_filter()
 
     def _refresh_other_card(self, unknown_active: list[str]) -> None:
         """Rebuild the dynamic "Other" card for inventory-specific
@@ -1996,7 +1947,13 @@ class MainWindow(QMainWindow):
         this is measured from the live tab each refresh rather than
         assumed constant."""
         view = self.analysis.content
-        viewport = view.viewport()
+        # QStackedWidget only resizes the currently visible tab page;
+        # when Tab 1/2 is open, ``self.analysis.content`` (Tab 0) can
+        # keep a stale viewport height after a window resize. Measure
+        # the live visible tab's viewport instead.
+        current = self.analysis.tabs.currentWidget()
+        target = current if isinstance(current, QAbstractScrollArea) else view
+        viewport = target.viewport()
         if viewport is None:
             return ANALYSIS_MIN_VISIBLE_ROWS
         metrics = QFontMetrics(view.font())
@@ -2088,62 +2045,6 @@ class MainWindow(QMainWindow):
             self._debounce.stop()
             with self._batched_updates():
                 self._update_seg_to_feat()
-
-    def _on_seg_filter_changed(self, _text: str = "") -> None:
-        self._apply_seg_filter()
-
-    def _apply_seg_filter(self) -> None:
-        """Filter consonant grid buttons and group headers by glyph."""
-        query = (
-            unicodedata.normalize("NFC", self.seg_filter_input.text())
-            .strip()
-            .casefold()
-        )
-        grid = self.seg_grid_widget
-        groups_items = list(grid._groups.items())
-        headers = grid._headers
-        buttons = grid._buttons
-        if not query:
-            for hdr in headers:
-                hdr.setVisible(True)
-            for btn in buttons.values():
-                btn.setVisible(True)
-            return
-        for idx, (manner, segs) in enumerate(groups_items):
-            any_match = False
-            for seg in segs:
-                matches = query in unicodedata.normalize("NFC", seg).casefold()
-                seg_btn = buttons.get((manner, seg))
-                if seg_btn is not None:
-                    seg_btn.setVisible(matches)
-                if matches:
-                    any_match = True
-            if idx < len(headers):
-                headers[idx].setVisible(any_match)
-
-    def _on_feat_filter_changed(self, _text: str = "") -> None:
-        self._apply_feat_filter()
-
-    def _apply_feat_filter(self) -> None:
-        """Filter feature rows and group cards by feature name."""
-        query = self.feat_filter_input.text().strip().casefold()
-        cards: list[tuple[QFrame, list[str]]] = list(self._feat_cards)
-        if self._other_card is not None:
-            other_feats = [
-                f for f in self._feat_rows if f not in self._feat_row_pool
-            ]
-            cards.append((self._other_card, other_feats))
-        for card, feats in cards:
-            any_visible = False
-            for feat in feats:
-                row = self._feat_rows.get(feat)
-                if row is None:
-                    continue
-                matches = not query or query in feat.casefold()
-                row.setVisible(matches)
-                if matches:
-                    any_visible = True
-            card.setVisible(any_visible)
 
     def _clear_undo_reset(self) -> None:
         self._clear_undo = None

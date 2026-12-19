@@ -14,7 +14,6 @@ import {
     _restoreFeatureQueryMarkers,
     activateAnalysisTab,
     activateMode,
-    applyFeatureFilter,
     completeNaturalClass,
     getActiveAnalysisPanel,
     hasActiveSelection,
@@ -39,7 +38,6 @@ import {
 import { applyInventoryInfo, loadBundledInventory } from "./inventory.js";
 import { closeDialog, showHelp } from "./measure.js";
 import {
-    applySegmentFilter,
     onClassPopoverChange,
     positionClassPopover,
     relayoutSegments,
@@ -326,40 +324,6 @@ export function wireClassFilter() {
     };
     window.addEventListener("resize", reanchor);
     window.addEventListener("scroll", reanchor, true);
-    wireFilterInputs();
-}
-
-/** Wire the Segments / Features search filter inputs and the ``/``
- *  shortcut that focuses the active pane's filter input. */
-function wireFilterInputs() {
-    const bind = (input, apply) => {
-        if (!input) return;
-        input.addEventListener("input", apply);
-        input.addEventListener("keydown", (ev) => {
-            if (ev.key !== "Escape") return;
-            ev.preventDefault();
-            ev.stopPropagation();
-            input.value = "";
-            apply();
-            input.blur();
-        });
-    };
-    bind(nodes.segFilterInput, applySegmentFilter);
-    bind(nodes.featFilterInput, applyFeatureFilter);
-
-    document.addEventListener("keydown", (ev) => {
-        if (ev.key !== "/" || ev.defaultPrevented) return;
-        if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
-        if (_isModalOrInputActive()) return;
-        ev.preventDefault();
-        const target = state.mode === MODE.SEG_TO_FEAT
-            ? nodes.segFilterInput
-            : nodes.featFilterInput;
-        if (target) {
-            target.focus();
-            target.select();
-        }
-    });
 }
 
 function clearAll() {
@@ -396,7 +360,7 @@ function clearAll() {
 export function wirePanelClickMode() {
     const wireMode = (panel, mode) =>
         panel.addEventListener("mousedown", (ev) => {
-            if (ev.target.closest("button, input")) return;
+            if (ev.target.closest("button")) return;
             if (ev.button === 2) ev.preventDefault();
             activateMode(mode);
         });
@@ -406,7 +370,7 @@ export function wirePanelClickMode() {
     // suppressed even when the mousedown handler missed (some
     // browsers fire contextmenu without a preceding mousedown).
     const blockEmptyContext = (ev) => {
-        if (ev.target.closest("button, input")) return;
+        if (ev.target.closest("button")) return;
         ev.preventDefault();
     };
     nodes.segPanel.addEventListener("contextmenu", blockEmptyContext);
@@ -542,9 +506,15 @@ function wireAnalysisResizer() {
     if (!handle || !pane) return;
 
     const bounds = () => {
-        const minH = parseFloat(getComputedStyle(pane).minHeight) || 220;
-        const maxH = Math.max(minH, Math.floor(window.innerHeight * 0.6));
-        return [Math.round(minH), maxH];
+        const minH = Math.round(
+            parseFloat(getComputedStyle(pane).minHeight) || 252,
+        );
+        const vh = window.innerHeight;
+        const maxH = Math.max(
+            minH,
+            Math.min(Math.floor(vh * 0.6), vh - 220),
+        );
+        return [minH, maxH];
     };
     const clamp = (px) => {
         const [minH, maxH] = bounds();
@@ -633,7 +603,12 @@ function wireAnalysisResizer() {
             ? ANALYSIS_KEY_STEP_PX * 3
             : ANALYSIS_KEY_STEP_PX;
         const delta = ev.key === "ArrowUp" ? step : -step;
-        const clamped = applyHeight(pane.getBoundingClientRect().height + delta);
+        const [minH, maxH] = bounds();
+        const cur = Math.round(pane.getBoundingClientRect().height);
+        if ((delta > 0 && cur >= maxH) || (delta < 0 && cur <= minH)) return;
+        const stored = _readStoredAnalysisHeight();
+        const clamped = applyHeight(cur + delta);
+        if (stored !== null && stored > maxH && clamped === maxH) return;
         _writeStoredAnalysisHeight(clamped);
         notifyLayout();
     });

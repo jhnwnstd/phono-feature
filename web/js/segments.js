@@ -51,6 +51,9 @@ function renderSegmentGrid(groups, vowelChart) {
     _disconnectChartObservers(grid);
     grid.innerHTML = "";
     state.seg_buttons.clear();
+    // Force a fresh layout pass even if the new inventory shares the
+    // exact dimensions and row counts of the previous one.
+    _lastRelayoutKey = "";
     // Render when there is ANYTHING vowel-ish to show: trapezoid cells,
     // or chip-strip diphthongs alone (an all-diphthong vowel system has
     // zero cells but must still list its segments; mirrors the desktop,
@@ -143,38 +146,7 @@ export function renderSegmentsWithVisibility() {
         ? null
         : state.seg_vowel_chart;
     renderSegmentGrid(groups, vowelChart);
-    applySegmentFilter();
     updateClassFilterButton();
-}
-
-/** Filter displayed segments by substring match (NFC, case-insensitive)
- *  against ``btn.dataset.seg``. Consonant groups hide non-matching
- *  buttons and empty groups; vowel-chart buttons dim in place so the
- *  trapezoid geometry stays intact. */
-export function applySegmentFilter() {
-    const grid = nodes.segGrid;
-    if (!grid) return;
-    const raw = nodes.segFilterInput ? nodes.segFilterInput.value : "";
-    const query = raw.normalize("NFC").trim().toLowerCase();
-
-    for (const btn of grid.querySelectorAll(".seg-vowels .seg-btn")) {
-        const seg = (btn.dataset.seg || "").normalize("NFC").toLowerCase();
-        const match = !query || seg.includes(query);
-        btn.classList.toggle("is-filtered-out", !match);
-    }
-
-    for (const group of grid.querySelectorAll(".seg-group")) {
-        if (group.closest(".seg-vowels")) continue;
-        let visible = 0;
-        for (const btn of group.querySelectorAll(".seg-btn")) {
-            const seg = (btn.dataset.seg || "").normalize("NFC").toLowerCase();
-            const match = !query || seg.includes(query);
-            btn.hidden = !match;
-            btn.classList.remove("is-filtered-out");
-            if (match) visible += 1;
-        }
-        group.hidden = visible === 0;
-    }
 }
 
 /** Ordered class labels for the filter popover: the consonant groups
@@ -407,6 +379,72 @@ export function _refreshButtonStrideCache() {
     _BTN_GAP_CSS = parseFloat(_rootCS.getPropertyValue("--seg-btn-gap"));
 }
 
+const SEG_GRID_MAX_COLS = 30;
+
+function _liveBtnGapPx() {
+    return parseCSSLength("--seg-btn-gap", 4);
+}
+
+function _liveBtnWPx() {
+    return parseCSSLength("--seg-btn-w", 33);
+}
+
+function _segGridPadding(grid) {
+    const cs = window.getComputedStyle(grid);
+    return {
+        left: parseFloat(cs.paddingLeft) || 0,
+        right: parseFloat(cs.paddingRight) || 0,
+        top: parseFloat(cs.paddingTop) || 0,
+        bottom: parseFloat(cs.paddingBottom) || 0,
+    };
+}
+
+/** Measure a consonant group's rendered content width (button row
+ *  or text-range header width) without returning the block container's
+ *  full `#seg-grid` width. */
+function _measureGroupContentWidth(el, btnW, gapPx) {
+    const row = el.querySelector(".seg-row");
+    const nBtns = row ? row.querySelectorAll(".seg-btn").length : 0;
+    let rowW = 0;
+    if (row && nBtns > 0) {
+        const sampleBtn = row.querySelector(".seg-btn");
+        const bw = (sampleBtn && sampleBtn.offsetWidth) || btnW;
+        const rowCS = window.getComputedStyle(row);
+        const m = rowCS.display === "grid"
+            ? (row.style.gridTemplateColumns || "").match(/repeat\(\s*(\d+)\s*,/)
+            : null;
+        if (m) {
+            const cols = Math.min(nBtns, parseInt(m[1], 10));
+            rowW = cols * bw + Math.max(0, cols - 1) * gapPx;
+        } else {
+            const btns = row.querySelectorAll(".seg-btn");
+            const rowLeft = row.getBoundingClientRect().left;
+            let maxRight = rowLeft;
+            for (const b of btns) {
+                const r = b.getBoundingClientRect().right;
+                if (r > maxRight) maxRight = r;
+            }
+            rowW = maxRight > rowLeft
+                ? Math.ceil(maxRight - rowLeft)
+                : nBtns * bw + Math.max(0, nBtns - 1) * gapPx;
+        }
+    }
+    let headerW = 0;
+    const header = el.querySelector(".seg-group-header");
+    if (header && header.firstChild) {
+        const range = document.createRange();
+        range.selectNodeContents(header);
+        const rect = range.getBoundingClientRect();
+        const hCS = window.getComputedStyle(header);
+        headerW = Math.ceil(
+            rect.width
+            + (parseFloat(hCS.paddingLeft) || 0)
+            + (parseFloat(hCS.paddingRight) || 0),
+        );
+    }
+    return Math.max(btnW, Math.round(rowW), headerW);
+}
+
 /** Pick a column count per consonant group that avoids one-button
  *  orphan rows. Mirrors the desktop's per-group ``best_segment_n_cols``
  *  pass in ``SegmentGridWidget._do_relayout``: same Python helper, two
@@ -429,8 +467,10 @@ function applyPerGroupSegmentColumns(rows) {
     if (!state.bridge) return;
     const sample = rows[0].querySelector(".seg-btn");
     if (!sample) return;
-    const btnW = sample.offsetWidth || _BTN_W_CSS || 33;
-    const gapPx = Number.isFinite(_BTN_GAP_CSS) ? _BTN_GAP_CSS : 4;
+    const btnW = sample.offsetWidth || _liveBtnWPx();
+    const gapPx = _liveBtnGapPx();
+    const pad = _segGridPadding(grid);
+    const contentW = Math.max(0, grid.clientWidth - pad.left - pad.right);
     // Consonant rows wrap around the vowel chart ONLY when the chart
     // floats. In stacked mode (container-query below VOWEL_STACK_W)
     // the chart is a full-width block above the consonants and takes
@@ -438,13 +478,18 @@ function applyPerGroupSegmentColumns(rows) {
     // collapse maxCols to 1 and stack every button vertically even
     // though the pane is wide.
     const vowelsEl = grid.querySelector(".seg-vowels");
-    const vowelsFloating =
-        vowelsEl && window.getComputedStyle(vowelsEl).cssFloat !== "none";
-    const vowelsW = vowelsFloating ? vowelsEl.offsetWidth + 16 : 0;
-    const consonantW = Math.max(btnW, grid.clientWidth - vowelsW);
-    const maxCols = Math.max(
-        1,
-        Math.floor((consonantW + gapPx) / (btnW + gapPx)),
+    const vowelsCS = vowelsEl ? window.getComputedStyle(vowelsEl) : null;
+    const vowelsFloating = Boolean(vowelsCS && vowelsCS.cssFloat !== "none");
+    const vowelsMarginLeft = vowelsCS
+        ? (parseFloat(vowelsCS.marginLeft) || 0)
+        : 0;
+    const vowelsW = vowelsFloating
+        ? vowelsEl.offsetWidth + vowelsMarginLeft
+        : 0;
+    const consonantW = Math.max(btnW, contentW - vowelsW);
+    const maxCols = Math.min(
+        SEG_GRID_MAX_COLS,
+        Math.max(1, Math.floor((consonantW + gapPx) / (btnW + gapPx))),
     );
     const sizes = rows.map(
         (r) => r.querySelectorAll(".seg-btn").length,
@@ -498,15 +543,22 @@ function rebalanceSegmentSpillover() {
     // the consonant rows keep the CSS default layout until it is in.
     if (!state.bridge) return;
 
-    const available = grid.clientHeight;
+    const pad = _segGridPadding(grid);
+    const paneW = Math.max(0, Math.round(grid.clientWidth - pad.left - pad.right));
+    const available = Math.max(0, Math.round(grid.clientHeight - pad.top - pad.bottom));
+    // Exclude .seg-vocoids so it stays anchored right after .seg-vowels.
     const consonants = [...grid.querySelectorAll(
-        ":scope > .seg-group:not(.vowel-chart-group)",
+        ":scope > .seg-group:not(.vowel-chart-group):not(.seg-vocoids)",
     )];
     if (consonants.length === 0) return;
 
+    const btnW = _liveBtnWPx();
+    const gapPx = _liveBtnGapPx();
     const groupNames = consonants.map((el) => el.dataset.group || "");
     const heights = consonants.map((el) => el.offsetHeight);
-    const widths = consonants.map((el) => el.offsetWidth);
+    const widths = consonants.map(
+        (el) => _measureGroupContentWidth(el, btnW, gapPx),
+    );
     // Only pass chartRect when the chart is a floated obstacle
     // beside the consonants; in stacked mode the chart is a full-
     // width block ABOVE the consonants (not an obstacle) and the
@@ -523,8 +575,8 @@ function rebalanceSegmentSpillover() {
         const gridBox = grid.getBoundingClientRect();
         const cBox = chartEl.getBoundingClientRect();
         chartRect = [
-            Math.round(cBox.left - gridBox.left),
-            Math.round(cBox.top - gridBox.top),
+            Math.round(cBox.left - gridBox.left - pad.left),
+            Math.round(cBox.top - gridBox.top - pad.top),
             Math.round(cBox.width),
             Math.round(cBox.height),
         ];
@@ -533,13 +585,13 @@ function rebalanceSegmentSpillover() {
     // on a spillover column's width so a narrow pane still
     // accepts at least one column. Use the canonical segment
     // button stride.
-    const segBtnW = Math.round(parseCSSLength("--seg-btn-w", 33));
+    const segBtnW = Math.round(btnW);
     const plan = callBridge(
         "plan_segment_layout",
         groupNames,
         heights,
         widths,
-        grid.clientWidth,
+        paneW,
         available,
         chartRect,
         segBtnW,
@@ -558,19 +610,28 @@ function rebalanceSegmentSpillover() {
     // Walk spillover_groups in source order so the user reads
     // column-major top-to-bottom. The bridge already sorted by
     // LPT; the column_assignment array tells us where each
-    // group lands.
-    const spilloverIndex = new Map();
+    // group lands. Match by tail index first (safe for duplicate
+    // group names), falling back to a per-name queue.
+    const spilloverByName = new Map();
     consonants.forEach((el, idx) => {
-        spilloverIndex.set(el.dataset.group || `__idx_${idx}`, el);
+        const key = el.dataset.group || `__idx_${idx}`;
+        const bucket = spilloverByName.get(key);
+        if (bucket) bucket.push(el);
+        else spilloverByName.set(key, [el]);
     });
-    for (
-        let i = 0;
-        i < plan.spillover_groups.length;
-        i++
-    ) {
+    const spillCount = plan.spillover_groups.length;
+    const spillOffset = consonants.length - spillCount;
+    for (let i = 0; i < spillCount; i++) {
         const name = plan.spillover_groups[i];
         const col = plan.spillover_column_assignment[i];
-        const el = spilloverIndex.get(name);
+        const byIndex = consonants[spillOffset + i];
+        let el = null;
+        if (byIndex && (byIndex.dataset.group || "") === name) {
+            el = byIndex;
+        } else {
+            const bucket = spilloverByName.get(name);
+            if (bucket && bucket.length) el = bucket.shift();
+        }
         if (!el) continue;
         // Assign the destination column via CSS grid-column;
         // groups stack within each column in source order.

@@ -147,8 +147,6 @@ function _adoptInventoryState(info) {
     state.seg_vocoids = info.vocoids || [];
     state.last_suggested = [];
     clearUndoSnapshot();
-    if (nodes.segFilterInput) nodes.segFilterInput.value = "";
-    if (nodes.featFilterInput) nodes.featFilterInput.value = "";
     renderSegmentsWithVisibility();
     _adoptFeaturePaneState(info);
 }

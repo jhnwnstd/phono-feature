@@ -133,7 +133,7 @@ def partition_groups_for_spillover(
     dominates).
     """
     n = len(group_heights)
-    if n == 0 or available_height <= 0:
+    if n == 0 or available_height <= 0 or n_spillover_cols <= 0:
         return n
 
     def fits(main_count: int) -> bool:
@@ -214,7 +214,8 @@ def plan_seg_layout(
        blocks the bottom (stacked-below or empty inventories).
 
     2. **Pick ``n_spillover_cols``.** ``min(max_spillover_cols, max(1,
-       spillover_w // (min_col_w + spillover_gutter)))``. Floor at 1
+       (pane_w + spillover_gutter) // (min_col_w + spillover_gutter)))``.
+       Floor at 1
        so a narrow pane still has somewhere for spillover to land, cap
        at ``max_spillover_cols`` (default 4) so a 1600 px pane doesn't
        fan groups out incoherently.
@@ -258,7 +259,13 @@ def plan_seg_layout(
         spillover_rect=(0, 0, 0, 0),
     )
 
-    if n == 0 or pane_h <= 0 or pane_w <= 0:
+    if (
+        n == 0
+        or pane_h <= 0
+        or pane_w <= 0
+        or max_spillover_cols <= 0
+        or min_col_w + spillover_gutter <= 0
+    ):
         return empty_plan
 
     chart_bottom = (
@@ -935,9 +942,9 @@ def feature_panel_natural_height(
         # Fallback: name the groups numerically; LPT distribution
         # by row count, no pins.
         group_names = [f"_g{i}" for i in range(len(card_row_counts))]
-    sizes: dict[str, int] = dict(
-        zip(group_names, card_row_counts, strict=True)
-    )
+    sizes: dict[str, int] = {}
+    for name, count in zip(group_names, card_row_counts, strict=True):
+        sizes[name] = sizes.get(name, 0) + count
     left_names, right_names = distribute_feature_groups(
         sizes, group_order=group_order
     )
@@ -1162,7 +1169,7 @@ def font_below_min(
         from phonology_shared.presentation.constants import FONT_SIZE_MIN_PX
 
         min_px = FONT_SIZE_MIN_PX
-    if text_w_px <= max_w_px:
+    if text_w_px <= 0 or text_w_px <= max_w_px:
         return False
     fit_px = current_px * max_w_px / text_w_px
     return fit_px < min_px

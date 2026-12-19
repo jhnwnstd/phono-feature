@@ -699,16 +699,19 @@ def _vowel_corner_lines(shape: str) -> list[str]:
     sil_obj = vowel_silhouette(VowelChartShape(shape))
     sil = _vowel_silhouette(shape)
     back_offset = sil["back_right_pixel_offset"]
-    back_right_calc = f"calc({sil['top_right'] * 100:.3f}% + {back_offset}px)"
+    top_right_calc = f"calc({sil['top_right'] * 100:.3f}% + {back_offset}px)"
+    bottom_right_calc = (
+        f"calc({sil['bottom_right'] * 100:.3f}% + {back_offset}px)"
+    )
     rounded_points = rounded_silhouette_polygon_points(
         sil_obj,
         VOWEL_SILHOUETTE_CORNER_RADIUS_FRAC,
     )
     return [
         f"  --vowel-{shape}-top-left: {sil['top_left'] * 100:.3f}%;",
-        f"  --vowel-{shape}-top-right: {back_right_calc};",
+        f"  --vowel-{shape}-top-right: {top_right_calc};",
         f"  --vowel-{shape}-bottom-left: {sil['bottom_left'] * 100:.3f}%;",
-        f"  --vowel-{shape}-bottom-right: {back_right_calc};",
+        f"  --vowel-{shape}-bottom-right: {bottom_right_calc};",
         f"  --vowel-{shape}-top-y: {sil['top_y'] * 100:.3f}%;",
         f"  --vowel-{shape}-bottom-y: {sil['bottom_y'] * 100:.3f}%;",
         f"  --vowel-{shape}-rounded-points: {rounded_points};",
@@ -932,8 +935,9 @@ def generate_layout_css() -> None:
                 f"{chart_style.VOWEL_CHART_TITLE_LETTER_SPACING_PX}px;"
             ),
             (
-                f"  --vowel-chart-title-padding: {title_pad[0]}px "
-                f"{title_pad[1]}px {title_pad[2]}px {title_pad[3]}px;"
+                "  --vowel-chart-title-padding: "
+                + " ".join(f"calc({v} * var(--unit, 1px))" for v in title_pad)
+                + ";"
             ),
             (
                 "  --vowel-chart-title-h: "
@@ -991,7 +995,8 @@ def generate_layout_css() -> None:
             # refreshPolygon remaps the outset polygon into that box.
             (
                 "  --vowel-silhouette-inset: "
-                f"{chart_style.VOWEL_SILHOUETTE_INSET_PX}px;"
+                f"calc({chart_style.VOWEL_SILHOUETTE_INSET_PX}"
+                f" * var(--unit, 1px));"
             ),
             # Flat interior wash (border colour at this % over the pane)
             # so the vowel field reads as a distinct map surface.
@@ -1140,6 +1145,21 @@ def generate_layout_css() -> None:
             lines.append(f"  --{css_key}-max-h: {region.max_h}px;")
         lines.append(f"  --{css_key}-overflow: {region.overflow};")
     lines.extend(["}", ""])
+    # Register ``--vowel-silhouette-inset`` as ``<length>`` so
+    # ``getComputedStyle().getPropertyValue("--vowel-silhouette-inset")``
+    # in ``web/js/vowel_chart.js`` resolves ``calc(... * var(--unit))``
+    # to px instead of returning the raw ``calc(...)`` string (which
+    # ``parseFloat`` would turn into ``NaN`` -> ``0``).
+    lines.extend(
+        [
+            "@property --vowel-silhouette-inset {",
+            '  syntax: "<length>";',
+            "  inherits: true;",
+            f"  initial-value: {chart_style.VOWEL_SILHOUETTE_INSET_PX}px;",
+            "}",
+            "",
+        ]
+    )
     # Container-query thresholds derived from the same Python
     # constants. The seg-pane uses ``VOWEL_STACK_W`` to decide
     # whether the vowel chart floats beside the consonant grid or
@@ -1158,10 +1178,10 @@ def generate_layout_css() -> None:
     lines.extend(
         [
             "/* Container-query thresholds derived from layout.py. */",
-            f"@container (min-width: {stack_w + 1}px) {{",
+            f"@container (min-width: {stack_w}px) {{",
             "  .seg-vowels { float: right; }",
             "}",
-            f"@container (max-width: {stack_w}px) {{",
+            f"@container (max-width: {stack_w - 1}px) {{",
             "  .seg-vowels {",
             "    float: none;",
             "    margin: var(--space-md) 0 0 0;",

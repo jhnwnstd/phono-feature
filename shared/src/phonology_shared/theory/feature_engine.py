@@ -231,8 +231,8 @@ class FeatureEngine:
         self._inventory = inventory
         # Per-feature segment-set caches, consumed by
         # :py:meth:`feature_categories` (which in turn drives
-        # ``analysis.compute_contrastive`` on every selection change),
-        # by :py:class:`GeometryAnalyzer`, and by :py:attr:`is_contrastive`.
+        # ``analysis.compute_contrastive`` on every selection change)
+        # and by :py:attr:`contrastive_features`.
         self.spec_segs: dict[str, frozenset[str]] = {}
         self.plus_segs: dict[str, frozenset[str]] = {}
         self.minus_segs: dict[str, frozenset[str]] = {}

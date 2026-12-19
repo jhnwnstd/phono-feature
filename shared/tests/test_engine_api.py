@@ -13,7 +13,6 @@ from pathlib import Path
 import pytest
 
 from phonology_shared.theory.feature_engine import FeatureEngine
-from phonology_shared.theory.geometry import GeometryAnalyzer
 
 
 @pytest.fixture(scope="module")
@@ -564,29 +563,3 @@ def test_inventory_stats_shape_and_counts(engine: FeatureEngine) -> None:
     assert expected.issubset(stats.keys())
     assert stats["segment_count"] == len(engine.segments)
     assert stats["feature_count"] == len(engine.features)
-
-
-# ----------------------------------------------------------------------
-# Feature geometry inference
-#
-# Runs permutation tests across every feature pair. Fast on the Hayes
-# inventory (~0.1 s) thanks to the engine's vectorized inner loop; kept
-# in the default suite because geometry inference is part of the public
-# contract.
-# ----------------------------------------------------------------------
-
-
-def test_geometry_analysis_produces_dependencies(
-    engine: FeatureEngine,
-) -> None:
-    analyzer = GeometryAnalyzer(engine)
-    analyzer.analyze()
-    deps = analyzer.get_dependency_summary()
-    assert isinstance(deps, list)
-    assert len(deps) > 0
-    for dep in deps:
-        assert {"child", "parent", "coverage", "confidence"}.issubset(
-            dep.keys()
-        )
-        assert dep["confidence"] in {"high", "medium", "low"}
-        assert 0.0 <= dep["coverage"] <= 1.0

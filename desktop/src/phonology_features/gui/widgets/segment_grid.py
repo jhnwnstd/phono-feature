@@ -105,6 +105,9 @@ class SegmentGridWidget(QWidget):
         # spillover partition stays the same.
         self._last_available_height: int = -1
         self._last_main_count: int = -1
+        self._last_n_spill_cols: int = -1
+        self._last_spill_assignment: tuple[int, ...] = ()
+        self._last_slot_cols: int = -1
 
     def set_groups(
         self,
@@ -146,6 +149,9 @@ class SegmentGridWidget(QWidget):
             hdr.setParent(self)
             self._headers.append(hdr)
         self._n_cols = 0
+        self._last_n_spill_cols = -1
+        self._last_spill_assignment = ()
+        self._last_slot_cols = -1
         # The next resizeEvent should treat this as a fresh layout
         # (sync, not debounced) so a mid-app inventory swap doesn't
         # flash through a wrong column count either.
@@ -253,6 +259,9 @@ class SegmentGridWidget(QWidget):
             self._n_cols = n_cols
             self._last_available_height = available
             self._last_main_count = 0
+            self._last_n_spill_cols = 0
+            self._last_spill_assignment = ()
+            self._last_slot_cols = 0
             self._clear_grid()
             return
         # ``best_segment_n_cols`` picks the largest column count
@@ -295,18 +304,38 @@ class SegmentGridWidget(QWidget):
         # flow at the top. Derived from the plan so the rest of the
         # rendering path stays the same.
         main_count = len(layout_plan.main_groups)
-        # Short-circuit when the n_cols and partition decision both
-        # match the previous layout; skips the rebuild on the
-        # multi-pixel jitter common during live window drags.
+        spill = groups_items[main_count:]
+        n_spill_cols = max(1, layout_plan.n_spillover_cols) if spill else 0
+        col_assignment = layout_plan.spillover_column_assignment
+        # Use the pane's actual column capacity (not ``n_cols``, which
+        # is capped at the largest single group) when dividing spillover
+        # slots; otherwise wide panes with small groups crush every
+        # spilled group into a 1-column vertical tower.
+        grid_cols = max(n_cols, layout_mod.seg_pane_n_cols(self.width()))
+        gap_cols = max(0, n_spill_cols - 1)
+        slot_cols = (
+            max(1, (grid_cols - gap_cols) // n_spill_cols) if spill else 0
+        )
+        # Short-circuit when column count, height, and spillover plan
+        # all match the previous layout; skips the rebuild on the
+        # multi-pixel jitter common during live window drags while
+        # still rebuilding if spillover columns/assignments shift when
+        # ``n_cols`` is capped.
         if (
             n_cols == self._n_cols
             and main_count == self._last_main_count
             and available == self._last_available_height
+            and n_spill_cols == self._last_n_spill_cols
+            and col_assignment == self._last_spill_assignment
+            and slot_cols == self._last_slot_cols
         ):
             return
         self._n_cols = n_cols
         self._last_available_height = available
         self._last_main_count = main_count
+        self._last_n_spill_cols = n_spill_cols
+        self._last_spill_assignment = col_assignment
+        self._last_slot_cols = slot_cols
         self._clear_grid()
 
         grid_row = 0
@@ -358,12 +387,7 @@ class SegmentGridWidget(QWidget):
         # lands in. Same QGridLayout as the main flow so a follow-up
         # "spillover under chart at full pane width" only needs to move
         # the widget, not the rendering scheme.
-        spill = groups_items[main_count:]
-        n_spill_cols = max(1, layout_plan.n_spillover_cols) if spill else 0
-        col_assignment = layout_plan.spillover_column_assignment
         if spill:
-            gap_cols = n_spill_cols - 1
-            slot_cols = max(1, (n_cols - gap_cols) // n_spill_cols)
             column_next_row = [grid_row] * n_spill_cols
             for spill_idx, (manner, segs) in enumerate(spill):
                 col_idx = (

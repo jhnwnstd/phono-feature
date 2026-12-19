@@ -62,28 +62,6 @@ export function renderFeaturePanel(featureGroups) {
     }
     for (const c of cols) list.appendChild(c);
     applyFeatureDensity(totalRows);
-    applyFeatureFilter();
-}
-
-/** Filter feature rows by case-insensitive substring match against
- *  ``row.dataset.feat``, hiding empty feature-group cards. */
-export function applyFeatureFilter() {
-    const list = nodes.featList;
-    if (!list) return;
-    const raw = nodes.featFilterInput ? nodes.featFilterInput.value : "";
-    const query = raw.normalize("NFC").trim().toLowerCase();
-
-    for (const group of list.querySelectorAll(".feat-group")) {
-        let visible = 0;
-        for (const row of group.querySelectorAll(".feat-row")) {
-            const feat = (row.dataset.feat || "")
-                .normalize("NFC").toLowerCase();
-            const match = !query || feat.includes(query);
-            row.hidden = !match;
-            if (match) visible += 1;
-        }
-        group.hidden = visible === 0;
-    }
 }
 
 // Switch the feature pane to compact density when the active-feature

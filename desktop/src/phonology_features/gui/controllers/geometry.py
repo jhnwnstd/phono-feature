@@ -93,8 +93,11 @@ class GeometryController:
         # doesn't drop the outer guard when the inner call exits.
         self._programmatic_geom_depth: int = 0
         # Re-entrancy guard while fit_to_content() pumps processEvents()
-        # so nested triggers cannot run two fits simultaneously.
+        # so nested triggers cannot run two fits simultaneously. If a
+        # nested trigger fires mid-fit, replay once after the outer fit
+        # finishes instead of silently dropping it.
         self._fitting: bool = False
+        self._refit_pending: bool = False
 
     # ------------------------------------------------------------------
     # Screen / clamping
@@ -228,165 +231,176 @@ class GeometryController:
         close in the same tick can leave the window's C++ object
         already deleted (mirrors the ``ModeController`` guard).
         """
-        if sip.isdeleted(self._w) or self._fitting:
+        if sip.isdeleted(self._w):
+            return
+        if self._fitting:
+            self._refit_pending = True
             return
         self._fitting = True
+        self._refit_pending = False
         try:
-            QApplication.processEvents()
-            # Seg panel sticks to its natural content width. Extra
-            # horizontal room belongs to the feature pane (stretch=1 on
-            # the splitter), not to dead space after the vowels.
-            seg_content = self._w._seg_scroll.widget()
-            seg_content_w = (
-                seg_content.sizeHint().width() if seg_content else 400
+            self._fit_to_content_once()
+            if self._refit_pending and not sip.isdeleted(self._w):
+                self._refit_pending = False
+                self._fit_to_content_once()
+        finally:
+            self._refit_pending = False
+            self._fitting = False
+
+    def _fit_to_content_once(self) -> None:
+        """Single pass of :py:meth:`fit_to_content`."""
+        QApplication.processEvents()
+        # Seg panel sticks to its natural content width. Extra
+        # horizontal room belongs to the feature pane (stretch=1 on
+        # the splitter), not to dead space after the vowels.
+        seg_content = self._w._seg_scroll.widget()
+        seg_content_w = seg_content.sizeHint().width() if seg_content else 400
+        seg_chrome = 28 + 6  # panel margins (14 * 2) + scrollbar
+        seg_need_w = seg_content_w + seg_chrome
+        feat_content = self._w._feat_scroll.widget()
+        feat_content_w = (
+            feat_content.sizeHint().width() if feat_content else 380
+        )
+        feat_chrome = 28 + 6
+        feat_padding = 40
+        feat_need_w = feat_content_w + feat_chrome + feat_padding
+        # Heights come from the shared layout helpers, not Qt's
+        # ``sizeHint``. The helpers compute from inventory data
+        # directly so we don't have to wait for Qt's reflow, and so
+        # the same numbers appear on the web bundle via the CSS-
+        # variable relay. Falls back to ``sizeHint`` if the engine
+        # isn't ready yet (e.g. early startup before _populate runs).
+        engine = self._w.engine
+        if engine is not None:
+            cons_groups = [
+                len(segs)
+                for manner, segs in engine.grouped_segments.items()
+                if manner not in (VOWEL_GROUP_NAME, VOCOID_GROUP_NAME)
+            ]
+            # Predict the eventual seg pane width (post-splitter) so
+            # ``seg_pane_n_cols`` picks the column count the grid
+            # will actually paint at. Neither ``seg_panel.width()``
+            # nor ``hsplit.width()`` is reliable here. On the
+            # first-launch synchronous path they're constructor
+            # defaults (480 and 100 px respectively). The window
+            # width is reliable because the caller resizes the
+            # window before showing it, so derive the hsplit-available
+            # width from window.width(); ``distribute_pane_widths``
+            # is then a pure function that yields the eventual seg
+            # pane width.
+            available_w = max(
+                self._w.width(),
+                seg_need_w + feat_need_w + 1,
+                self.MIN_FIRST_LAUNCH_W,
             )
-            seg_chrome = 28 + 6  # panel margins (14 * 2) + scrollbar
-            seg_need_w = seg_content_w + seg_chrome
-            feat_content = self._w._feat_scroll.widget()
-            feat_content_w = (
-                feat_content.sizeHint().width() if feat_content else 380
+            seg_pane_w, _ = layout.distribute_pane_widths(
+                available_w,
+                seg_content_w=seg_need_w,
+                feat_content_w=feat_need_w,
             )
-            feat_chrome = 28 + 6
-            feat_padding = 40
-            feat_need_w = feat_content_w + feat_chrome + feat_padding
-            # Heights come from the shared layout helpers, not Qt's
-            # ``sizeHint``. The helpers compute from inventory data
-            # directly so we don't have to wait for Qt's reflow, and so
-            # the same numbers appear on the web bundle via the CSS-
-            # variable relay. Falls back to ``sizeHint`` if the engine
-            # isn't ready yet (e.g. early startup before _populate runs).
-            engine = self._w.engine
-            if engine is not None:
-                cons_groups = [
-                    len(segs)
-                    for manner, segs in engine.grouped_segments.items()
-                    if manner not in (VOWEL_GROUP_NAME, VOCOID_GROUP_NAME)
-                ]
-                # Predict the eventual seg pane width (post-splitter) so
-                # ``seg_pane_n_cols`` picks the column count the grid
-                # will actually paint at. Neither ``seg_panel.width()``
-                # nor ``hsplit.width()`` is reliable here. On the
-                # first-launch synchronous path they're constructor
-                # defaults (480 and 100 px respectively). The window
-                # width is reliable because the caller resizes the
-                # window before showing it, so derive the hsplit-available
-                # width from window.width(); ``distribute_pane_widths``
-                # is then a pure function that yields the eventual seg
-                # pane width.
-                available_w = max(
-                    self._w.width(),
+            n_cols = layout.seg_pane_n_cols(seg_pane_w)
+            seg_content_h = layout.seg_grid_natural_height(
+                cons_groups, n_cols
+            )
+            cards = _grouped_features(
+                list(engine.active_features_for_mode(self._w._match_mode))
+            )
+            # feature_panel_natural_height already includes PANEL_CHROME_V.
+            feat_content_h = layout.feature_panel_natural_height(
+                [len(card["features"]) for card in cards],
+                group_names=[card["name"] for card in cards],
+            )
+            feat_min_need = feat_content_h
+        else:
+            seg_content_h = (
+                seg_content.sizeHint().height() if seg_content else 400
+            )
+            feat_content_h = (
+                feat_content.sizeHint().height() if feat_content else 400
+            )
+            feat_min_need = feat_content_h + layout.PANEL_CHROME_V
+        feat_v_padding = 20
+        top_need_h = feat_content_h + 80 + feat_v_padding
+        # Cap each top-pane's minimum height so the analysis pane's
+        # comfortable four-row floor is always reservable. Without
+        # this cap, a tall inventory (Hayes' 28 features at full
+        # natural content height ~ 597 px + chrome) would push
+        # ``seg_panel.minimumHeight`` past the vsplit's
+        # ``total - analysis_floor`` budget. Qt's splitter respects
+        # per-child mins and the analysis pane silently collapses.
+        # The cap is the maximum height the panel may claim as a
+        # hard splitter floor; anything beyond that flows into the
+        # panel's internal QScrollArea (already wired).
+        vsplit_total = self._vsplit.height()
+        floor = layout.analysis_content_floor_h()
+        # ``handleWidth`` is the gap QSplitter reserves between its
+        # children. We zero it at construction (see main_window's
+        # vsplit setup), but read the live value here so a future
+        # restyle that reinstates a non-zero handleWidth still keeps
+        # the budget honest. Without this subtraction the top panel
+        # min-height can exceed the hsplit's allocated slot by
+        # ``handleWidth``, the panel overflows its parent's rect,
+        # and the active panel's 1.5 px accent border lands in the
+        # analysis pane.
+        handle_h = self._vsplit.handleWidth()
+        max_top_min = max(
+            layout.MIN_TOP_PANE_H, vsplit_total - floor - handle_h
+        )
+        seg_min = min(seg_content_h + layout.PANEL_CHROME_V, max_top_min)
+        feat_min = min(feat_min_need, max_top_min)
+        self._w.seg_panel.setMinimumHeight(seg_min)
+        self._w.feat_panel.setMinimumHeight(feat_min)
+        analysis_h = self.min_analysis_h
+        toolbar_h = 50
+        total_need_h = top_need_h + analysis_h + toolbar_h + 30
+        # Paint suspended so the window doesn't flash the new size
+        # with the old splitter ratio before setSizes lands.
+        screen = self.target_screen()
+        with self._w._batched_updates():
+            # First-launch only: claim a sensible window size from
+            # the first inventory's content. Subsequent loads skip
+            # this and rely on the splitter to absorb width changes.
+            # Width policy is content-driven with two floors:
+            #   * absolute floor (``MIN_FIRST_LAUNCH_W``, currently 1252)
+            #     keeps the layout safe before any inventory loads.
+            #   * vowel-safe floor, per-inventory, ensures the seg
+            #     pane gets ``>= VOWEL_STACK_W`` so the vowel chart
+            #     stays beside the consonants. This is the user's
+            #     stated "default startup width should be the minimum
+            #     needed so vowels don't display under the consonant
+            #     segments" preference.
+            if not self.has_saved_size:
+                vowel_safe_w = layout.min_vowel_safe_window_w(feat_content_w)
+                target_w = max(
                     seg_need_w + feat_need_w + 1,
+                    vowel_safe_w,
                     self.MIN_FIRST_LAUNCH_W,
                 )
-                seg_pane_w, _ = layout.distribute_pane_widths(
-                    available_w,
-                    seg_content_w=seg_need_w,
-                    feat_content_w=feat_need_w,
+                self.fit_window_to_size(
+                    screen,
+                    target_w,
+                    max(total_need_h, self.MIN_FIRST_LAUNCH_H),
                 )
-                n_cols = layout.seg_pane_n_cols(seg_pane_w)
-                seg_content_h = layout.seg_grid_natural_height(
-                    cons_groups, n_cols
-                )
-                cards = _grouped_features(list(engine.features))
-                feat_content_h = layout.feature_panel_natural_height(
-                    [len(card["features"]) for card in cards],
-                    group_names=[card["name"] for card in cards],
-                )
+            # The hsplit ratio (left/right between seg and feat) is
+            # user-draggable, so once they've established a width
+            # preference we leave it alone on inventory swap. Only
+            # the first launch gets a content-derived hsplit ratio.
+            # The vsplit (top vs analysis) is not user-draggable
+            # (the handle is disabled), so we always re-fit it to
+            # the new content. Otherwise loading a smaller inventory
+            # would leave the analysis pane at its old size instead
+            # of growing to absorb the freed space (the user's
+            # "analysis as tall as it can be" preference).
+            if not self.has_saved_splitter:
+                self.apply_splitter_sizes(seg_need_w, feat_need_w, top_need_h)
             else:
-                seg_content_h = (
-                    seg_content.sizeHint().height() if seg_content else 400
-                )
-                feat_content_h = (
-                    feat_content.sizeHint().height() if feat_content else 400
-                )
-            feat_v_padding = 20
-            top_need_h = feat_content_h + 80 + feat_v_padding
-            # Cap each top-pane's minimum height so the analysis pane's
-            # comfortable four-row floor is always reservable. Without
-            # this cap, a tall inventory (Hayes' 28 features at full
-            # natural content height ~ 597 px + chrome) would push
-            # ``seg_panel.minimumHeight`` past the vsplit's
-            # ``total - analysis_floor`` budget. Qt's splitter respects
-            # per-child mins and the analysis pane silently collapses.
-            # The cap is the maximum height the panel may claim as a
-            # hard splitter floor; anything beyond that flows into the
-            # panel's internal QScrollArea (already wired).
-            vsplit_total = self._vsplit.height()
-            floor = layout.analysis_content_floor_h()
-            # ``handleWidth`` is the gap QSplitter reserves between its
-            # children. We zero it at construction (see main_window's
-            # vsplit setup), but read the live value here so a future
-            # restyle that reinstates a non-zero handleWidth still keeps
-            # the budget honest. Without this subtraction the top panel
-            # min-height can exceed the hsplit's allocated slot by
-            # ``handleWidth``, the panel overflows its parent's rect,
-            # and the active panel's 1.5 px accent border lands in the
-            # analysis pane.
-            handle_h = self._vsplit.handleWidth()
-            max_top_min = max(
-                layout.MIN_TOP_PANE_H, vsplit_total - floor - handle_h
-            )
-            seg_min = min(seg_content_h + layout.PANEL_CHROME_V, max_top_min)
-            feat_min = min(feat_content_h + layout.PANEL_CHROME_V, max_top_min)
-            self._w.seg_panel.setMinimumHeight(seg_min)
-            self._w.feat_panel.setMinimumHeight(feat_min)
-            analysis_h = self.min_analysis_h
-            toolbar_h = 50
-            total_need_h = top_need_h + analysis_h + toolbar_h + 30
-            # Paint suspended so the window doesn't flash the new size
-            # with the old splitter ratio before setSizes lands.
-            screen = self.target_screen()
-            with self._w._batched_updates():
-                # First-launch only: claim a sensible window size from
-                # the first inventory's content. Subsequent loads skip
-                # this and rely on the splitter to absorb width changes.
-                # Width policy is content-driven with two floors:
-                #   * absolute floor (``MIN_FIRST_LAUNCH_W``, currently 1252)
-                #     keeps the layout safe before any inventory loads.
-                #   * vowel-safe floor, per-inventory, ensures the seg
-                #     pane gets ``>= VOWEL_STACK_W`` so the vowel chart
-                #     stays beside the consonants. This is the user's
-                #     stated "default startup width should be the minimum
-                #     needed so vowels don't display under the consonant
-                #     segments" preference.
-                if not self.has_saved_size:
-                    vowel_safe_w = layout.min_vowel_safe_window_w(
-                        feat_content_w
-                    )
-                    target_w = max(
-                        seg_need_w + feat_need_w + 1,
-                        vowel_safe_w,
-                        self.MIN_FIRST_LAUNCH_W,
-                    )
-                    self.fit_window_to_size(
-                        screen,
-                        target_w,
-                        max(total_need_h, self.MIN_FIRST_LAUNCH_H),
-                    )
-                # The hsplit ratio (left/right between seg and feat) is
-                # user-draggable, so once they've established a width
-                # preference we leave it alone on inventory swap. Only
-                # the first launch gets a content-derived hsplit ratio.
-                # The vsplit (top vs analysis) is not user-draggable
-                # (the handle is disabled), so we always re-fit it to
-                # the new content. Otherwise loading a smaller inventory
-                # would leave the analysis pane at its old size instead
-                # of growing to absorb the freed space (the user's
-                # "analysis as tall as it can be" preference).
-                if not self.has_saved_splitter:
-                    self.apply_splitter_sizes(
-                        seg_need_w, feat_need_w, top_need_h
-                    )
-                else:
-                    # Inventory-swap path: keep the user's vsplit size
-                    # stable so the analysis pane does not jitter across
-                    # loads. The seg / feat panel ``setMinimumHeight``
-                    # calls above already announced the new content
-                    # ceiling; Qt's layout pass picks it up without us
-                    # writing splitter sizes.
-                    self.reflow_top_pane_only(top_need_h)
-        finally:
-            self._fitting = False
+                # Inventory-swap path: keep the user's vsplit size
+                # stable so the analysis pane does not jitter across
+                # loads. The seg / feat panel ``setMinimumHeight``
+                # calls above already announced the new content
+                # ceiling; Qt's layout pass picks it up without us
+                # writing splitter sizes.
+                self.reflow_top_pane_only(top_need_h)
 
     def fit_window_to_size(
         self, screen: QScreen | None, need_w: int, need_h: int

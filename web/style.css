@@ -801,6 +801,7 @@ dialog input[type="text"]:focus-visible {
     overflow: auto;
   }
   .seg-spillover { grid-template-columns: 1fr; }
+  .seg-spillover > .seg-group { grid-column: 1 !important; }
 }
 
 .panel {
@@ -864,39 +865,14 @@ dialog input[type="text"]:focus-visible {
 }
 /* The right-side header cluster (Undo + Clear) pins to the far right
    of the panel header. ``margin-left: auto`` absorbs any leftover
-   horizontal space so the title, filter input, and inline action button
-   stay clustered on the left edge. */
+   horizontal space so the title and inline action button stay
+   clustered on the left edge. */
 .panel-header-actions {
   margin-left: auto;
   display: inline-flex;
   align-items: center;
   gap: var(--space-xs);
   flex-shrink: 0;
-}
-.panel-filter-input {
-  min-width: 0;
-  width: 100px;
-  max-width: 140px;
-  flex: 0 1 120px;
-  height: var(--control-h-xs);
-  padding: 0 var(--space-sm);
-  border: var(--border-thin) solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--bg);
-  color: var(--text);
-  font: inherit;
-  font-size: var(--font-size-label);
-}
-.panel-filter-input::placeholder {
-  color: var(--text-dim);
-}
-.panel-filter-input:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -1px;
-  border-color: var(--accent);
-}
-.panel-filter-input:focus:not(:focus-visible) {
-  border-color: var(--accent);
 }
 .panel-title {
   white-space: nowrap;
@@ -934,9 +910,6 @@ dialog input[type="text"]:focus-visible {
   .panel-header {
     gap: var(--space-sm);
     padding: var(--space-sm) var(--space-md);
-  }
-  .panel-filter-input {
-    max-width: 110px;
   }
 }
 .panel-body {
@@ -1067,19 +1040,6 @@ body[data-input="mouse"] .seg-btn:not([data-state="selected"]):not([data-state="
   background: var(--accent-light);
   color: var(--accent);
   border: var(--border-std) solid var(--accent);
-}
-
-/* Author display rules above beat the UA [hidden] attribute; restate
-   hidden explicitly for filterable segment and feature containers. */
-.seg-btn[hidden],
-.seg-group[hidden],
-.feat-row[hidden],
-.feat-group[hidden] {
-  display: none;
-}
-/* Dim non-matching vowel buttons in place so trapezoid geometry holds. */
-.seg-btn.is-filtered-out {
-  opacity: 0.2;
 }
 
 /* Corner count on a consonant that renders in several manner classes
@@ -1291,8 +1251,12 @@ body[data-input="mouse"] .seg-btn:not([data-state="selected"]):not([data-state="
 }
 .vowel-chart-outline polygon {
   fill: none;
-  stroke: color-mix(in srgb, var(--border) 70%, transparent);
-  stroke-width: var(--border-thin, 1px);
+  stroke: color-mix(
+    in srgb,
+    var(--border) calc(var(--vowel-silhouette-alpha, 0.7) * 100%),
+    transparent
+  );
+  stroke-width: var(--vowel-silhouette-stroke, 0.6px);
   stroke-linejoin: round;
   vector-effect: non-scaling-stroke;
 }
@@ -1838,6 +1802,7 @@ body[data-input="mouse"] .feat-btn[data-polarity="-"]:hover {
   min-height: var(--min-analysis-h);
   height: var(--analysis-h, var(--min-analysis-h));
   max-height: 60vh;
+  max-height: 60dvh;
   /* Bound the pane to its grid track: without this the grid item's
      default ``min-width: auto`` lets a wide minimal-spec table push the
      pane (and the page) out horizontally instead of scrolling inside
@@ -1847,11 +1812,24 @@ body[data-input="mouse"] .feat-btn[data-polarity="-"]:hover {
 /* Tab strip: Class / Features / Contrasts. Mirrors the desktop's
    QTabBar styling: bottom-flush tabs with the active tab merged
    into the content card via ``border-bottom`` colour matching. */
+/* Tab bar wraps tablist + action buttons so non-tab controls stay
+   outside role="tablist" (valid WAI-ARIA) and narrow viewports wrap
+   cleanly without overflowing #analysis-pane. */
+.analysis-tab-bar {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  column-gap: var(--space-sm);
+  row-gap: var(--space-xs);
+  margin-top: 0;
+  min-width: 0;
+  border-bottom: var(--border-thin) solid var(--border);
+}
 .analysis-tabs {
   display: flex;
   gap: 2px;
-  margin-top: 0;
-  border-bottom: var(--border-thin) solid var(--border);
+  min-width: 0;
+  max-width: 100%;
 }
 .analysis-tab {
   appearance: none;
@@ -1874,6 +1852,8 @@ body[data-input="mouse"] .feat-btn[data-polarity="-"]:hover {
   font-size: var(--font-size-control);
   font-weight: 600;
   cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 .analysis-tab:hover:not([aria-selected="true"]):not(:disabled) {
   color: var(--text);
@@ -1896,6 +1876,16 @@ body[data-input="mouse"] .feat-btn[data-polarity="-"]:hover {
   align-items: center;
   gap: var(--space-sm);
   padding-bottom: 2px;
+  flex-shrink: 0;
+}
+@media (max-width: 600px) {
+  .analysis {
+    padding: 2px var(--space-md) 10px;
+  }
+  .analysis-tab {
+    padding: var(--space-xs) var(--space-md);
+    font-size: var(--font-size-label);
+  }
 }
 .analysis-action-btn {
   height: var(--control-h-xs);

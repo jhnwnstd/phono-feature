@@ -14,7 +14,7 @@ front-ends over the same shared package. The pattern:
 1. Pure-Python modules live in `shared/src/phonology_shared/`,
    split by functional role into six subpackages:
    * `data/`: inventory schema, parsing, hard caps.
-   * `theory/`: phonological analysis engine + geometry.
+   * `theory/`: phonological analysis engine.
    * `chart/`: IPA chart placement (consonants, vowels).
    * `presentation/`: palette, layout, view models, mode logic,
      HTML analysis renderer.
@@ -61,7 +61,7 @@ phono-feature/
 ├── shared/                  Framework-agnostic Python both UIs use.
 │   └── src/phonology_shared/
 │       ├── data/            Inventory schema + hard caps.
-│       ├── theory/          Analysis engine + geometry.
+│       ├── theory/          Analysis engine.
 │       ├── chart/           IPA chart placement (consonants + vowels).
 │       ├── presentation/    Palette, layout, view models, mode logic.
 │       ├── editor/          Editor grid + setup.
@@ -143,7 +143,7 @@ lockstep.
 
 | Suite                | What it covers |
 |----------------------|---|
-| `shared/tests/`      | Pure-Python: Inventory, FeatureEngine, geometry, chart placement, layout, mode_logic, view_models, editor grid. No Qt. |
+| `shared/tests/`      | Pure-Python: Inventory, FeatureEngine, chart placement, layout, mode_logic, view_models, editor grid. No Qt. |
 | `desktop/tests/`     | Desktop GUI + integration. Boots PyQt6 under `QT_QPA_PLATFORM=offscreen`. |
 | `web/tests/`         | Bridge boundary: every `api.py` entry rejects bad input as `ValidationError` and returns JSON-clean values; plus PHOIBLE builder round-trip and source-editing tests. |
 | `shared/tests/test_editor_mirror_parity.py`, `test_relay_smoke.py` | Pin the web's pre-bridge JS mirrors and the build-time JSON bake against the Python source they shadow. |

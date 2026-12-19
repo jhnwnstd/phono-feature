@@ -210,9 +210,6 @@
   <section class="panel" id="seg-panel" data-active="true">
     <header class="panel-header">
       <span class="panel-title" id="seg-title">SEGMENTS</span>
-      <input class="panel-filter-input" id="seg-filter-input" type="search"
-             placeholder="Filter…" aria-label="Filter segments"
-             autocomplete="off" spellcheck="false">
       <button class="panel-action-btn" id="seg-filter-btn" type="button"
               aria-haspopup="true" aria-expanded="false"
               aria-label="Show or hide segment classes"
@@ -230,9 +227,6 @@
   <section class="panel" id="feat-panel">
     <header class="panel-header">
       <span class="panel-title" id="feat-title">FEATURES</span>
-      <input class="panel-filter-input" id="feat-filter-input" type="search"
-             placeholder="Filter…" aria-label="Filter features"
-             autocomplete="off" spellcheck="false">
       <button class="panel-action-btn" id="match-mode-btn" type="button" disabled
               aria-label="Allow underspecified matches"
               aria-pressed="false">≈</button>
@@ -260,17 +254,19 @@
     The selection chip strip lives inside the Class tab body so
     show/hide never shifts the tab bar.
   -->
-  <div class="analysis-tabs" role="tablist">
-    <button class="analysis-tab" id="analysis-tab-class"
-            type="button" role="tab" aria-controls="analysis-content-class"
-            data-tab="class" data-class-state="neutral"
-            aria-selected="true">Class</button>
-    <button class="analysis-tab" id="analysis-tab-features"
-            type="button" role="tab" aria-controls="analysis-content-features"
-            data-tab="features" aria-selected="false">Features</button>
-    <button class="analysis-tab" id="analysis-tab-contrasts"
-            type="button" role="tab" aria-controls="analysis-content-contrasts"
-            data-tab="contrasts" aria-selected="false">Contrasts</button>
+  <div class="analysis-tab-bar">
+    <div class="analysis-tabs" role="tablist">
+      <button class="analysis-tab" id="analysis-tab-class"
+              type="button" role="tab" aria-controls="analysis-content-class"
+              data-tab="class" data-class-state="neutral"
+              aria-selected="true">Class</button>
+      <button class="analysis-tab" id="analysis-tab-features"
+              type="button" role="tab" aria-controls="analysis-content-features"
+              data-tab="features" aria-selected="false">Features</button>
+      <button class="analysis-tab" id="analysis-tab-contrasts"
+              type="button" role="tab" aria-controls="analysis-content-contrasts"
+              data-tab="contrasts" aria-selected="false">Contrasts</button>
+    </div>
     <div class="analysis-actions">
       <button class="analysis-action-btn analysis-complete-btn"
               id="analysis-complete-btn" type="button" hidden

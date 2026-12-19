@@ -131,22 +131,6 @@ class ThemeController:
         """
 
     @staticmethod
-    def filter_input_style() -> str:
-        """Compact panel-header filter QLineEdit QSS from live palette."""
-        return (
-            f"QLineEdit {{"
-            f" background: {C['bg']};"
-            f" color: {C['text']};"
-            f" border: 1px solid {C['border']};"
-            f" border-radius: 5px;"
-            f" padding: 0 6px;"
-            f" }}"
-            f" QLineEdit:focus {{"
-            f" border: 1px solid {C['accent']};"
-            f" }}"
-        )
-
-    @staticmethod
     def undo_btn_style() -> str:
         """Subtle Undo button QSS paired with the panel Clear buttons."""
         return (
@@ -429,8 +413,6 @@ class ThemeController:
         set_css(m.clear_feat_btn, _clear_btn_style())
         set_css(m.undo_seg_btn, self.undo_btn_style())
         set_css(m.undo_feat_btn, self.undo_btn_style())
-        set_css(m.seg_filter_input, self.filter_input_style())
-        set_css(m.feat_filter_input, self.filter_input_style())
         # Re-apply the wildcard toggle's QSS so the ``:checked``
         # accent fill switches to the new palette's accent
         # (standard ⇄ colorblind, light ⇄ dark all share this hook).
