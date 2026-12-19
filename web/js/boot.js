@@ -20,6 +20,7 @@ import {
     withTimeout,
 } from "./infra.js";
 import {
+    _adoptFeaturePaneState,
     loadBundledInventory,
     renderEmptyAnalysisHints,
     setInventoryStatus,
@@ -171,6 +172,15 @@ export async function bootPyodide({ prerendered = false } = {}) {
         );
         setInventoryStatus(info);
         setStatusSource(info.source);
+        // bootstrap.json is always baked under strict mode; if the
+        // user persisted wildcard mode, refresh the feature pane so
+        // all-0 features appear immediately on cold reload.
+        if (document.documentElement.dataset.matchMode === "wildcard") {
+            const summary = callBridge(
+                "inventory_summary_for_mode", "wildcard",
+            );
+            if (summary) _adoptFeaturePaneState(summary);
+        }
         if (hasActiveSelection()) scheduleAnalysis();
         else renderEmptyAnalysisHints();
     } else {

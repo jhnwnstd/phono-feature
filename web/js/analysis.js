@@ -15,7 +15,7 @@ import { state } from "./state.js";
 
 
 export function onSegmentClicked(seg) {
-    activateMode(MODE.SEG_TO_FEAT);
+    activateMode(MODE.SEG_TO_FEAT, { run: false });
     const idx = state.selected_segments.indexOf(seg);
     const wasSelected = idx >= 0;
     if (wasSelected) {
@@ -169,7 +169,7 @@ export function _restoreFeatureQueryMarkers() {
 }
 
 export function onFeatureClicked(feat, polarity) {
-    activateMode(MODE.FEAT_TO_SEG);
+    activateMode(MODE.FEAT_TO_SEG, { run: false });
     if (state.selected_features[feat] === polarity) {
         delete state.selected_features[feat];
     } else {
@@ -182,7 +182,10 @@ export function onFeatureClicked(feat, polarity) {
 
 // Switch top-level mode, projecting outgoing state into incoming
 // (seg->feat: feat := common features; feat->seg: seg := matches).
-export function activateMode(mode) {
+// Direct click handlers pass ``{ run: false }`` because they
+// immediately mutate the selection and schedule the real analysis,
+// avoiding a wasted synchronous bridge call on the pre-click state.
+export function activateMode(mode, { run = true } = {}) {
     if (state.mode === mode) return;
     const transition = state.bridge
         ? callBridge(
@@ -262,8 +265,10 @@ export function activateMode(mode) {
 
     // Bypass debounce on mode switch (paint the new state
     // synchronously instead of leaving segments stale for 30 ms).
-    if (state.bridge) runAnalysis();
-    else clearAnalysisTabs();
+    if (run) {
+        if (state.bridge) runAnalysis();
+        else clearAnalysisTabs();
+    }
 
     // Data-active flips may resize the segments pane; re-layout so
     // column tracks match the new width. Idempotent + rAF-deferred.

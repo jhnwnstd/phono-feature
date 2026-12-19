@@ -9,10 +9,12 @@ import {
     analysisSpecRowsPerCol,
     clearAnalysisTabs,
     renderFeaturePanel,
+    runAnalysis,
     setAnalysisTabs,
 } from "./analysis.js";
 import { STATUS_TEXT, _formatTpl, emptyFeatureSpec } from "./config.js";
 import {
+    STATUS_KIND,
     bridgeErrorMessage,
     callBridge,
     fetchInventoryText,
@@ -136,6 +138,8 @@ function _adoptInventoryState(info) {
     state.segments = info.segments;
     state.selected_segments = [];
     state.selected_features = emptyFeatureSpec();
+    state.saved_seg_state = [];
+    state.saved_feat_state = emptyFeatureSpec();
     state.hidden_segment_classes = new Set();
     state.seg_groups = info.groups;
     state.seg_vowel_chart = info.vowel_chart;
@@ -184,10 +188,7 @@ export function markInventoryUnlisted() {
  *  bridge-ready render repaints. */
 export function renderEmptyAnalysisHints() {
     if (state.bridge) {
-        const result = callBridge(
-            "analyze_segments", state.selected_segments,
-        );
-        setAnalysisTabs(result.analysis_tabs);
+        runAnalysis();
     } else {
         clearAnalysisTabs();
     }
@@ -282,7 +283,6 @@ export async function loadInventoryText(text, sourceLabel) {
         // Route load errors to the Class tab, the same place users
         // expect to see the primary analytical output.
         setAnalysisTabs({
-            selection: "",
             class: errorHtml,
             features: "",
             contrasts: "",
@@ -293,7 +293,8 @@ export async function loadInventoryText(text, sourceLabel) {
                 "load_failed_template",
                 "Cannot load {fname}: {issue}",
                 { fname: sourceLabel || "inventory", issue: issues[0] }
-            )
+            ),
+            STATUS_KIND.error,
         );
     }
 }
@@ -335,66 +336,45 @@ export function prewarmCommonAnalyses() {
     idle(step);
 }
 
-// PHOIBLE data load state. Three slots cover the lifecycle:
-// - ``_phoibleDataText`` caches the fetched JSON text once any
-//   path (background prefetch or dialog open) has it; the bridge
-//   parse step consumes it without a second network roundtrip.
-// - ``_phoibleDataFetch`` is the in-flight FETCH promise so
-//   concurrent callers (background prefetch + dialog open click)
-//   share a single network request.
-// - ``_phoibleDataLoad`` is the in-flight BRIDGE LOAD promise so
-//   the dialog open path can await whatever push is already in
-//   progress without queuing a duplicate parse.
-let _phoibleDataText = null;
-let _phoibleDataFetch = null;
+// PHOIBLE asset load state. The index and data files share the same
+// single-flight text-fetch lifecycle: cache the fetched JSON text,
+// coalesce concurrent callers onto one promise, and clear the promise
+// slot on failure so retries work.
 let _phoibleDataLoad = null;
-// Index lazy-load state, mirroring the data slots above. The index is
-// also externalized from the bundle (see build.py), so it must be
-// fetched + injected before any search/list call; the picker loads it
-// alongside the data.
-let _phoibleIndexText = null;
-let _phoibleIndexFetch = null;
 
-/** Single-flight fetch of the PHOIBLE data file. Cheap to retry;
- *  on failure clears the promise slot so the next caller can try
- *  again. Network only; does not touch the Pyodide bridge. */
-function _fetchPhoibleData() {
-    if (_phoibleDataText) return Promise.resolve(_phoibleDataText);
-    if (_phoibleDataFetch) return _phoibleDataFetch;
-    _phoibleDataFetch = (async () => {
-        try {
-            const url = assetUrl("phoible_data");
-            const resp = await fetch(url);
-            if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-            _phoibleDataText = await resp.text();
-            return _phoibleDataText;
-        } catch (e) {
-            _phoibleDataFetch = null;
-            throw e;
-        }
-    })();
-    return _phoibleDataFetch;
+function _createAssetFetcher(manifestKey) {
+    let text = null;
+    let pending = null;
+    return {
+        isLoaded: () => text !== null,
+        fetch() {
+            if (text !== null) return Promise.resolve(text);
+            if (pending) return pending;
+            pending = (async () => {
+                try {
+                    const url = assetUrl(manifestKey);
+                    const resp = await fetch(url);
+                    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+                    text = await resp.text();
+                    return text;
+                } catch (e) {
+                    pending = null;
+                    throw e;
+                }
+            })();
+            return pending;
+        },
+        release() {
+            text = null;
+            pending = null;
+        },
+    };
 }
 
-/** Single-flight fetch of the PHOIBLE index file. Same contract as
- *  _fetchPhoibleData; network only, does not touch the bridge. */
-function _fetchPhoibleIndex() {
-    if (_phoibleIndexText) return Promise.resolve(_phoibleIndexText);
-    if (_phoibleIndexFetch) return _phoibleIndexFetch;
-    _phoibleIndexFetch = (async () => {
-        try {
-            const url = assetUrl("phoible_index");
-            const resp = await fetch(url);
-            if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-            _phoibleIndexText = await resp.text();
-            return _phoibleIndexText;
-        } catch (e) {
-            _phoibleIndexFetch = null;
-            throw e;
-        }
-    })();
-    return _phoibleIndexFetch;
-}
+const _phoibleDataAsset = _createAssetFetcher("phoible_data");
+const _phoibleIndexAsset = _createAssetFetcher("phoible_index");
+const _fetchPhoibleData = () => _phoibleDataAsset.fetch();
+const _fetchPhoibleIndex = () => _phoibleIndexAsset.fetch();
 
 /** Kick off the PHOIBLE data fetch when the browser is idle so
  *  the dialog open path doesn't pay the ~5 MB download on first
@@ -404,7 +384,7 @@ function _fetchPhoibleIndex() {
  *  open, where the spinner explains the brief wait. A future
  *  worker migration would let this also happen at idle. */
 export function schedulePhoiblePrefetch() {
-    if (_phoibleDataText && _phoibleIndexText) return;
+    if (_phoibleDataAsset.isLoaded() && _phoibleIndexAsset.isLoaded()) return;
     // Gate on the asset manifest, NOT a bridge call: this runs at boot
     // and must not construct the (index-deferred) PHOIBLE provider just
     // to decide whether to prefetch. A build with no baked PHOIBLE
@@ -461,10 +441,8 @@ export function ensurePhoibleLoaded() {
             // success is terminal: _phoibleDataLoad stays resolved and is
             // this function's only caller, so nothing re-reads the text;
             // a failure path keeps the cache (it throws before here).
-            _phoibleIndexText = null;
-            _phoibleDataText = null;
-            _phoibleIndexFetch = null;
-            _phoibleDataFetch = null;
+            _phoibleIndexAsset.release();
+            _phoibleDataAsset.release();
         } catch (e) {
             _phoibleDataLoad = null;
             throw e;

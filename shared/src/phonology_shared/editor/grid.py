@@ -22,6 +22,7 @@ from phonology_shared.data.inventory import (
     ValidationError,
     canonicalize_feature_label,
     canonicalize_segment_label,
+    normalize_feature_key,
     parse_inventory_json_text,
 )
 from phonology_shared.presentation.constants import MINUS_SIGN
@@ -227,6 +228,103 @@ def confirm_remove_feature_prompt(feat: str) -> str:
     return f"Remove feature '{feat}'?"
 
 
+def _reconcile_contour_metadata(
+    metadata: Mapping[str, Any],
+    features: Sequence[str],
+    segments: Mapping[str, Mapping[str, str]],
+) -> dict[str, Any]:
+    """Prune stale contour metadata after grid edits or deletions.
+
+    Both editors carry loaded ``metadata`` (including PHOIBLE's
+    ``segment_sequences`` and ``segment_secondary`` channels) through
+    save/commit so unedited contour segments round-trip untouched.
+    Without reconciliation, removing a segment or feature leaves
+    orphaned entries behind, and editing a contour segment's cell
+    leaves its old ``segment_sequences`` override shadowing the edit
+    inside :py:meth:`Inventory.sequences` and the engine.
+
+    Entries whose segment was removed, whose feature was removed, or
+    whose sequence onset (index ``0``) no longer matches the grid cell
+    are dropped. Unedited contour segments keep their exact metadata.
+    When ``segment_sequences`` is present, any ``(segment, feature)``
+    dropped for a changed onset is also removed from
+    ``segment_secondary`` so the vowel chart does not keep a stale
+    diphthong arrow. Malformed non-mapping values are preserved so
+    :py:meth:`Inventory.parse` still reports validation errors.
+    """
+    out = dict(metadata)
+    raw_seqs = out.get("segment_sequences")
+    raw_sec = out.get("segment_secondary")
+    if not isinstance(raw_seqs, Mapping) and not isinstance(raw_sec, Mapping):
+        return out
+
+    canon_segs: dict[str, Mapping[str, str]] = {
+        canonicalize_segment_label(seg): bundle
+        for seg, bundle in segments.items()
+    }
+    declared_by_canon: dict[str, str] = {
+        normalize_feature_key(feat): feat for feat in features
+    }
+
+    stale_pairs: set[tuple[str, str]] = set()
+    if isinstance(raw_seqs, Mapping):
+        cleaned_seqs: dict[str, Any] = {}
+        for seg, seq_bundle in raw_seqs.items():
+            if not isinstance(seq_bundle, Mapping):
+                cleaned_seqs[str(seg)] = seq_bundle
+                continue
+            c_seg = canonicalize_segment_label(str(seg))
+            grid_bundle = canon_segs.get(c_seg)
+            if grid_bundle is None:
+                continue
+            kept_feats: dict[str, Any] = {}
+            for feat, tier in seq_bundle.items():
+                c_feat = normalize_feature_key(str(feat))
+                declared_feat = declared_by_canon.get(c_feat)
+                if declared_feat is None:
+                    continue
+                if (
+                    isinstance(tier, (list, tuple))
+                    and tier
+                    and grid_bundle.get(declared_feat, "0") != str(tier[0])
+                ):
+                    stale_pairs.add((c_seg, c_feat))
+                    continue
+                kept_feats[str(feat)] = tier
+            if kept_feats:
+                cleaned_seqs[str(seg)] = kept_feats
+        if cleaned_seqs:
+            out["segment_sequences"] = cleaned_seqs
+        else:
+            out.pop("segment_sequences", None)
+
+    if isinstance(raw_sec, Mapping):
+        cleaned_sec: dict[str, Any] = {}
+        for seg, sec_bundle in raw_sec.items():
+            if not isinstance(sec_bundle, Mapping):
+                cleaned_sec[str(seg)] = sec_bundle
+                continue
+            c_seg = canonicalize_segment_label(str(seg))
+            if c_seg not in canon_segs:
+                continue
+            kept_sec: dict[str, Any] = {}
+            for feat, val in sec_bundle.items():
+                c_feat = normalize_feature_key(str(feat))
+                if c_feat not in declared_by_canon:
+                    continue
+                if (c_seg, c_feat) in stale_pairs:
+                    continue
+                kept_sec[str(feat)] = val
+            if kept_sec:
+                cleaned_sec[str(seg)] = kept_sec
+        if cleaned_sec:
+            out["segment_secondary"] = cleaned_sec
+        else:
+            out.pop("segment_secondary", None)
+
+    return out
+
+
 def grid_to_inventory(
     *,
     name: str,
@@ -286,6 +384,11 @@ def grid_to_inventory(
         for r, feat in enumerate(features):
             feats[feat] = normalize_minus(cells[r][c])
         segments_dict[seg] = feats
+
+    if metadata is not None:
+        metadata = _reconcile_contour_metadata(
+            metadata, features, segments_dict
+        )
 
     inventory = Inventory.from_grid(
         name=name,

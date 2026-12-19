@@ -259,3 +259,22 @@ def test_load_inventory_json_rejects_over_consonant_cap() -> None:
     with pytest.raises(ValidationError) as ex:
         bridge.load_inventory_json(json.dumps(payload), "over-cons")
     assert "consonant" in " ".join(ex.value.issues).lower()
+
+
+def test_analyze_features_cache_is_order_independent() -> None:
+    payload = {
+        "features": ["Voice", "Nasal"],
+        "segments": {
+            "p": {"Voice": "-", "Nasal": "-"},
+            "b": {"Voice": "+", "Nasal": "-"},
+            "m": {"Voice": "+", "Nasal": "+"},
+        },
+    }
+    bridge.load_inventory_json(json.dumps(payload), "cache-order")
+    bridge._analyze_features_cached.cache_clear()
+    res1 = bridge.analyze_features({"Voice": "+", "Nasal": "-"})
+    res2 = bridge.analyze_features({"Nasal": "-", "Voice": "+"})
+    assert res1 == res2
+    info = bridge._analyze_features_cached.cache_info()
+    assert info.hits == 1
+    assert info.currsize == 1

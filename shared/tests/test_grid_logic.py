@@ -758,3 +758,71 @@ def test_header_highlight_scattered_lights_touched_axes():
     cols, rows = header_highlight_for_selection([(0, 0), (2, 3)], 5, 5)
     assert cols == frozenset({0, 3})
     assert rows == frozenset({0, 2})
+
+
+def test_grid_to_inventory_reconciles_stale_contour_metadata():
+    """Editing a contour segment's onset cell or deleting a segment /
+    feature must prune the matching stale entries from
+    ``segment_sequences`` and ``segment_secondary`` while preserving
+    unedited contour features verbatim."""
+    inv = grid_to_inventory(
+        name="Contour",
+        features=["Nasal", "Continuant"],
+        segments=["mb"],
+        cells=[
+            ["-"],  # edited Nasal: was "+" with contour ["+", "-"]
+            ["-"],  # unedited Continuant: matches onset "-" of ["-", "+"]
+        ],
+        metadata={
+            "segment_sequences": {
+                "mb": {
+                    "Nasal": ["+", "-"],
+                    "Continuant": ["-", "+"],
+                    "RemovedFeat": ["+", "-"],
+                },
+                "deleted_seg": {"Nasal": ["+", "-"]},
+            },
+            "segment_secondary": {
+                "mb": {
+                    "Nasal": "-",
+                    "Continuant": "+",
+                    "RemovedFeat": "-",
+                },
+                "deleted_seg": {"Nasal": "-"},
+            },
+        },
+    )
+    assert inv.metadata["segment_sequences"] == {
+        "mb": {"Continuant": ("-", "+")}
+    }
+    assert inv.metadata["segment_secondary"] == {"mb": {"Continuant": "+"}}
+    assert inv.sequences("mb")["Nasal"] == ("-",)
+    assert inv.sequences("mb")["Continuant"] == ("-", "+")
+
+
+def test_grid_to_inventory_drops_empty_contour_metadata_keys():
+    inv = grid_to_inventory(
+        name="Contour",
+        features=["Nasal"],
+        segments=["mb"],
+        cells=[["-"]],
+        metadata={
+            "segment_sequences": {"mb": {"Nasal": ["+", "-"]}},
+            "segment_secondary": {"mb": {"Nasal": "-"}},
+        },
+    )
+    assert "segment_sequences" not in inv.metadata
+    assert "segment_secondary" not in inv.metadata
+
+
+def test_grid_to_inventory_still_rejects_malformed_contour_metadata():
+    from phonology_shared.data.inventory import ValidationError
+
+    with pytest.raises(ValidationError):
+        grid_to_inventory(
+            name="Bad",
+            features=["Nasal"],
+            segments=["mb"],
+            cells=[["+"]],
+            metadata={"segment_sequences": {"mb": ["+", "-"]}},
+        )

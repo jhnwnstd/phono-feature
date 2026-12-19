@@ -1075,7 +1075,9 @@ def analyze_features(spec: dict[str, str]) -> FeatureQuerySummary:
                 f"of {sorted(VALID_VALUES)}",
             )
         )
-    return _analyze_features_cached(tuple(spec.items()), str(_match_mode))
+    return _analyze_features_cached(
+        tuple(sorted(spec.items())), str(_match_mode)
+    )
 
 
 @lru_cache(maxsize=512)

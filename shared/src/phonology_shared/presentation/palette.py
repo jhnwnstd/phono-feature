@@ -60,7 +60,7 @@ LIGHT = {
     "status_warn": "#B45309",
     "status_error": "#B91C1C",
     # Accent + selection
-    "accent": "#2563EB",
+    "accent": "#1D4ED8",
     "accent_light": "#D6E8FF",
     # Segment-button states
     "seg_default": "#F2F3F5",
@@ -78,7 +78,7 @@ LIGHT = {
     # distinct purple so "neither + nor -" no longer collides with
     # the positive blue. Added here so the key set is uniform across
     # palettes and consumers can ``C["neutral"]`` unconditionally.
-    "neutral": "#2563EB",
+    "neutral": "#1D4ED8",
     "neutral_bg": "#D6E8FF",
     "shared_plus": "#DCFCE7",
     "shared_minus": "#FEE2E2",
@@ -155,34 +155,36 @@ COLORBLIND_LIGHT = {
     # Cap-counter status cues: orange (warn) and vermillion (error),
     # kept in the Wong-derived warm family so they stay distinct
     # under deuteranopia / protanopia.
-    "status_warn": "#E69F00",
-    "status_error": "#D55E00",
+    "status_warn": "#945600",
+    "status_error": "#B84B00",
     # Accent matches ``seg_selected`` so the brand colour and the
-    # selected-segment colour stay visually unified.
-    "accent": "#CC79A7",
+    # selected-segment colour stay visually unified. Darkened from
+    # raw Okabe-Ito #CC79A7 so white-on-accent and accent-on-tint
+    # both meet WCAG AA (>= 4.5:1) while preserving the purple hue.
+    "accent": "#8F4071",
     "accent_light": "#F3D6E8",
     # Segment-button states
     "seg_default": "#F2F3F5",
-    "seg_selected": "#CC79A7",
-    "seg_matched": "#CC79A7",
+    "seg_selected": "#8F4071",
+    "seg_matched": "#8F4071",
     "seg_unmatched": "#E2E8F0",
     # Feature value semantics: plus=blue, minus=orange, neutral=purple
-    "plus": "#0072B2",
+    "plus": "#005F96",
     "plus_bg": "#D6E8FF",
-    "minus": "#E69F00",
+    "minus": "#8A4F00",
     "minus_bg": "#FFE8B5",
-    "neutral": "#CC79A7",
+    "neutral": "#8F4071",
     "neutral_bg": "#F3D6E8",
     "shared_plus": "#D6E8FF",
     "shared_minus": "#FFE8B5",
     # Primary buttons share the accent; danger stays orange.
-    "btn_primary": "#CC79A7",
+    "btn_primary": "#8F4071",
     "btn_primary_text": "#FFFFFF",
-    "btn_primary_hover": "#9A4F7F",
+    "btn_primary_hover": "#6E2F57",
     "btn_primary_hover_text": "#FFFFFF",
     "btn_danger": "#E69F00",
     "btn_danger_text": "#202124",
-    "btn_danger_hover": "#B87900",
+    "btn_danger_hover": "#8A4F00",
     "btn_danger_hover_text": "#FFFFFF",
     "btn_disabled_bg": "#E2E4E7",
     "btn_disabled_text": "#9AA0A6",
@@ -196,13 +198,13 @@ COLORBLIND_LIGHT = {
     # underspec / mixed neutral state).
     "analysis_bg": "#F2F3F5",
     "tag_blue": "#F3D6E8",
-    "tag_blue_text": "#9A4F7F",
+    "tag_blue_text": "#8F4071",
     "tag_green": "#D6E8FF",
-    "tag_green_text": "#0072B2",
+    "tag_green_text": "#005F96",
     "tag_red": "#FFE8B5",
-    "tag_red_text": "#A46300",
+    "tag_red_text": "#8A4F00",
     "tag_purple": "#F3D6E8",
-    "tag_purple_text": "#9A4F7F",
+    "tag_purple_text": "#8F4071",
     "tag_gray": "#F1F3F4",
     "tag_gray_text": "#5F6368",
     # See LIGHT.tooltip_bg comment. Same dark-on-light tooltip in
@@ -290,12 +292,12 @@ DARK = {
     "status_warn": "#F0A202",
     "status_error": "#F87171",
     # Accent + selection
-    "accent": "#60A5FA",
-    "accent_light": "#2F4F6F",
+    "accent": "#93C5FD",
+    "accent_light": "#1E3A5F",
     # Segment-button states
     "seg_default": "#262626",
-    "seg_selected": "#3B82F6",
-    "seg_matched": "#3B82F6",
+    "seg_selected": "#2563EB",
+    "seg_matched": "#2563EB",
     "seg_unmatched": "#3A3A3A",
     # Feature value semantics
     "plus": "#86EFAC",
@@ -305,8 +307,8 @@ DARK = {
     # See LIGHT.neutral comment: re-uses accent slot in standard mode;
     # colorblind overrides with purple. Both keys exist in every
     # palette so consumers can read them unconditionally.
-    "neutral": "#60A5FA",
-    "neutral_bg": "#2F4F6F",
+    "neutral": "#93C5FD",
+    "neutral_bg": "#1E3A5F",
     "shared_plus": "#14532D",
     "shared_minus": "#7F1D1D",
     # See LIGHT.btn_primary comment: in dark mode the saturated deep
