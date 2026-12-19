@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import stat
 import tempfile
 import unicodedata
@@ -523,6 +524,28 @@ def _reject_non_finite(token: str) -> float:
     raise _NonFiniteJSONValue(token)
 
 
+_MAX_JSON_NESTING = 64
+# Unrolled JSON string literal or non-bracket span; stripping both
+# leaves only structural brackets (plus any stray unclosed quote).
+_JSON_NON_BRACKET_RE = re.compile(r'"[^"\\]*(?:\\.[^"\\]*)*"|[^\[\]{}"]+')
+
+
+def _check_json_nesting(text: str, source: str) -> None:
+    """Reject JSON nested deeper than ``_MAX_JSON_NESTING`` containers."""
+    if text.count("[") + text.count("{") <= _MAX_JSON_NESTING:
+        return
+    depth = 0
+    for ch in _JSON_NON_BRACKET_RE.sub("", text):
+        if ch == "[" or ch == "{":
+            depth += 1
+            if depth > _MAX_JSON_NESTING:
+                raise ValidationError(
+                    (f"{source}: JSON nesting is too deep to parse",)
+                )
+        elif (ch == "]" or ch == "}") and depth > 0:
+            depth -= 1
+
+
 def parse_inventory_json_text(text: str, source: str) -> Any:
     """Decode inventory JSON text with the canonical safety guards.
 
@@ -549,6 +572,7 @@ def parse_inventory_json_text(text: str, source: str) -> Any:
         raise ValidationError(
             (f"{source}: input exceeds the {limit_mb} MB limit",)
         )
+    _check_json_nesting(text, source)
     try:
         return json.loads(
             text,
@@ -821,6 +845,21 @@ class Inventory:
                     f"re-save it as UTF-8 and load it again",
                 )
             ) from e
+        except PermissionError as e:
+            # Windows cannot os.open() a directory with O_RDONLY and raises
+            # PermissionError before fstat() can run.
+            try:
+                is_reg = stat.S_ISREG(os.stat(path).st_mode)
+            except OSError:
+                is_reg = True
+            if not is_reg:
+                _log.warning(
+                    "inventory load failed: %s: not a regular file",
+                    basename,
+                )
+                raise ValidationError((f"{path}: not a regular file",)) from e
+            _log.warning("inventory load failed: %s: %s", basename, e)
+            raise ValidationError((f"{path}: {e}",)) from e
         except OSError as e:
             _log.warning("inventory load failed: %s: %s", basename, e)
             raise ValidationError((f"{path}: {e}",)) from e

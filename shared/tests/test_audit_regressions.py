@@ -84,12 +84,28 @@ def test_parse_inventory_json_text_recursion_error() -> None:
     with pytest.raises(ValidationError, match="nesting"):
         parse_inventory_json_text(nested, "deep.json")
 
+    # Leading closing brackets must not hide subsequent deep nesting.
+    masked = "]" * 100 + "[" * 65 + "]" * 65
+    with pytest.raises(ValidationError, match="nesting"):
+        parse_inventory_json_text(masked, "masked.json")
+
+    # Brackets inside JSON string literals do not count toward depth.
+    in_string = '{"note": "' + "[" * 100 + '"}'
+    assert parse_inventory_json_text(in_string, "ok.json") == {
+        "note": "[" * 100
+    }
+
 
 def test_inventory_load_rejects_non_regular_and_oversized(
     tmp_path: Path,
 ) -> None:
     with pytest.raises(ValidationError, match="not a regular file"):
         Inventory.load(str(tmp_path))
+
+    # Simulate Windows os.open() raising PermissionError on a directory.
+    with patch("os.open", side_effect=PermissionError(13, "denied")):
+        with pytest.raises(ValidationError, match="not a regular file"):
+            Inventory.load(str(tmp_path))
 
     if hasattr(os, "mkfifo"):
         fifo = tmp_path / "pipe.json"
