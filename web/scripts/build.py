@@ -36,6 +36,7 @@ build, no micropip install.
 from __future__ import annotations
 
 import argparse
+import ast
 import hashlib
 import importlib.util
 import json
@@ -175,7 +176,8 @@ def copy_shared_sources() -> None:
 
 
 def _strip_css_comments(css: str) -> str:
-    """Drop ``/* */`` comments and blank lines from CSS for the dist copy.
+    """Drop ``/* */`` comments and redundant whitespace from CSS for the
+    dist copy.
 
     ``style.css`` is the hand-written source of truth and carries ~52 KB of
     explanatory comments (over half the file). They are pure overhead on the
@@ -183,10 +185,14 @@ def _strip_css_comments(css: str) -> str:
     them. CSS comments cannot nest and CSS has no line comments, so a single
     non-greedy strip is safe; the source has no ``/*`` inside ``url()`` or
     ``content`` strings (asserted by the build's own re-parse staying valid).
+    Collapsing whitespace outside quotes preserves ``calc()`` operator spacing
+    while trimming indentation and spaces around punctuation.
     """
     no_comments = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
-    lines = (ln.rstrip() for ln in no_comments.splitlines())
-    return "\n".join(ln for ln in lines if ln.strip())
+    collapsed = re.sub(r"\s+", " ", no_comments)
+    collapsed = re.sub(r"\s*([{};,])\s*", r"\1", collapsed)
+    collapsed = re.sub(r";}", "}", collapsed)
+    return collapsed.strip()
 
 
 def copy_static_assets() -> None:
@@ -1203,6 +1209,38 @@ def generate_layout_css() -> None:
     print(f"  {len(lines) - 4} layout tokens")
 
 
+def _strip_python_for_bundle(src: str, filename: str) -> str:
+    """Strip non-SPDX comments and docstrings from bundled ``.py`` files
+    using ``ast`` so Pyodide downloads and parses far less source text on
+    cold boot. Preserves SPDX license headers and ``Required Notice``
+    lines verbatim."""
+    spdx = [
+        ln
+        for ln in src.splitlines()
+        if "SPDX-License-Identifier" in ln or "Required Notice:" in ln
+    ]
+    tree = ast.parse(src, filename=filename)
+    for node in ast.walk(tree):
+        if isinstance(
+            node,
+            (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef),
+        ):
+            if (
+                node.body
+                and isinstance(node.body[0], ast.Expr)
+                and isinstance(node.body[0].value, ast.Constant)
+                and isinstance(node.body[0].value.value, str)
+            ):
+                if len(node.body) == 1:
+                    node.body[0] = ast.Pass()
+                else:
+                    node.body.pop(0)
+    header = ("\n".join(spdx) + "\n") if spdx else ""
+    out = header + ast.unparse(tree) + "\n"
+    compile(out, filename, "exec")
+    return out
+
+
 def write_python_bundle() -> None:
     """Pack the shared package + api.py into ``python_bundle.zip``
     and mount via zipimport at runtime.
@@ -1271,7 +1309,12 @@ def write_python_bundle() -> None:
             zinfo = zipfile.ZipInfo(zip_path, date_time=(1980, 1, 1, 0, 0, 0))
             zinfo.compress_type = zipfile.ZIP_DEFLATED
             zinfo.external_attr = 0o644 << 16
-            zf.writestr(zinfo, src.read_bytes(), compresslevel=9)
+            payload = src.read_bytes()
+            if zip_path.endswith(".py"):
+                payload = _strip_python_for_bundle(
+                    payload.decode("utf-8"), zip_path
+                ).encode("utf-8")
+            zf.writestr(zinfo, payload, compresslevel=9)
 
     shutil.rmtree(shared_root, ignore_errors=True)
     raw = sum(p.stat().st_size for _, p in entries if p.exists())
@@ -1601,18 +1644,38 @@ def hash_assets() -> None:
         '<link rel="stylesheet" href="style.css">',
         f'<link rel="stylesheet" href="{full_map["style.css"]}">',
     )
-    # Overlap the same-origin python_bundle.zip fetch with the wasm
-    # fetch already declared in index.html. The bundle is a mandatory
-    # cold-start asset (~200-400 ms shaved off first paint), and the
-    # hashed filename is only known here.
+    # Overlap mandatory cold-start assets with the wasm fetch already
+    # declared in index.html: python_bundle.zip, inventories manifest,
+    # the IPA font (avoiding late layout shift), and modulepreloads for
+    # the entire ES-module graph (flattening the 3-level import chain
+    # into a single parallel burst).
+    preload_tags = [
+        (
+            '<link rel="preload" as="fetch" crossorigin '
+            'type="application/zip" '
+            f'href="{full_map["python_bundle.zip"]}">'
+        ),
+        (
+            '<link rel="preload" as="fetch" crossorigin '
+            'type="application/json" '
+            f'href="{runtime_map["inventories_manifest"]}">'
+        ),
+    ]
+    if new_font_name:
+        preload_tags.append(
+            '<link rel="preload" as="font" type="font/woff2" crossorigin '
+            f'href="{new_font_name}">'
+        )
+    preload_tags.append(
+        f'<link rel="modulepreload" href="{full_map["main.js"]}">'
+    )
+    js_dir_hashed = DIST / new_js_dir
+    for mod_path in sorted(js_dir_hashed.glob("*.js")):
+        rel_mod = f"{new_js_dir}/{mod_path.name}"
+        preload_tags.append(f'<link rel="modulepreload" href="{rel_mod}">')
     html = html.replace(
         "</head>",
-        (
-            f'<link rel="preload" as="fetch" crossorigin '
-            f'type="application/zip" '
-            f'href="{full_map["python_bundle.zip"]}">\n'
-            "</head>"
-        ),
+        "\n".join(preload_tags) + "\n</head>",
     )
     # ``type="application/json"`` is non-executable data, so CSP
     # ``script-src 'self'`` applies without 'unsafe-inline'.
@@ -1795,9 +1858,9 @@ def hash_assets() -> None:
             + compact
             + "</script>"
         )
-        new_bootstrap = _hashed_name(bootstrap_path)
-        bootstrap_path.rename(DIST / new_bootstrap)
-        full_map["bootstrap.json"] = new_bootstrap
+        # Already inlined in index.html; drop the loose file so it is
+        # not shipped or precached twice.
+        bootstrap_path.unlink()
     html = html.replace(
         '<script type="module" src="main.js"></script>',
         (
@@ -1837,14 +1900,25 @@ def write_service_worker() -> None:
     print("Writing service worker...")
     template = (WEB_DIR / "sw.js").read_text(encoding="utf-8")
 
-    SKIP_NAMES = {"sw.js", ".nojekyll"}
+    SKIP_NAMES = {
+        "sw.js",
+        ".nojekyll",
+        "asset-manifest.json",
+        "og-image.png",
+        "sitemap.xml",
+    }
     # PHOIBLE data (~5 MB) and index (~1 MB) files are lazy-loaded on
     # demand; precaching them would force every visitor to download
     # ~6 MB during the SW install even if they never click the PHOIBLE
-    # picker. They get cached on first fetch via the cache-first rule
-    # in sw.js so subsequent visits hit the local copy. ``startswith``
-    # so a future content-hash on the same logical asset still matches.
+    # picker. Non-default bundled inventories are likewise cached on
+    # first selection via sw.js's cache-first rule, keeping SW install
+    # focused on the core app shell and default inventory.
     LAZY_PREFIXES = ("phoible_data.", "phoible_index.")
+    from phonology_shared.presentation.constants import (
+        DEFAULT_INVENTORY_STEM,
+    )
+
+    default_inv_prefix = f"inventories/{DEFAULT_INVENTORY_STEM}."
     precache = ["./", "./index.html"]
     for path in sorted(DIST.rglob("*")):
         if not path.is_file():
@@ -1853,6 +1927,10 @@ def write_service_worker() -> None:
         if rel in SKIP_NAMES:
             continue
         if any(rel.startswith(p) for p in LAZY_PREFIXES):
+            continue
+        if rel.startswith("inventories/") and not rel.startswith(
+            default_inv_prefix
+        ):
             continue
         precache.append(f"./{rel}")
     precache = sorted(set(precache))

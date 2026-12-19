@@ -87,6 +87,28 @@ function loadPyodideScript() {
     });
 }
 
+/** Wait for one paint commit (two rAF ticks) capped at 32 ms so
+ *  backgrounded tabs do not stall before synchronous pyimport. */
+function waitForNextPaint() {
+    return new Promise((resolve) => {
+        let done = false;
+        const finish = () => {
+            if (done) return;
+            done = true;
+            resolve();
+        };
+        const timer = setTimeout(finish, 32);
+        if ("requestAnimationFrame" in window) {
+            window.requestAnimationFrame(() => {
+                window.requestAnimationFrame(() => {
+                    clearTimeout(timer);
+                    finish();
+                });
+            });
+        }
+    });
+}
+
 /** Boot Pyodide + the engine bundle. `prerendered` indicates that
  *  applyBootstrap already painted the default inventory's DOM; in
  *  that case the loading overlay drops earlier (right after WASM
@@ -95,27 +117,44 @@ export async function bootPyodide({ prerendered = false } = {}) {
     mark("boot:start");
     markBridgeGatedControlsLoading();
 
-    setLoadingStatus("Loading inventory list…");
-    mark("manifest:start");
-    setBundledInventories(
-        await fetchJson(assetUrl("inventories_manifest")),
-    );
-    if (!BUNDLED_INVENTORIES.length) {
-        throw new Error(
-            "no inventories in inventories.json; check the build script"
-        );
-    }
-    populateInventoryPicker();
-    mark("manifest:end");
-
     setLoadingStatus("Loading the Python runtime…");
+    mark("manifest:start");
     mark("pyodide:start");
     mark("bundle-fetch:start");
-    // Overlap three independent boot lanes: pyodide.js download,
-    // python bundle download, WASM compile. Without this they
-    // serialized and added ~1-2 s to cold boot.
+    // Overlap every independent boot lane immediately: inventory
+    // manifest, default inventory text (once manifest lands),
+    // python_bundle.zip, pyodide.js download, and WASM compile.
+    // Previously the manifest serialized ahead of Pyodide and the
+    // default inventory waited until after pyimport("api").
+    const manifestPromise = fetchJson(assetUrl("inventories_manifest"));
     const bundleBytesPromise = fetchBytes(assetUrl("python_bundle"));
-    await loadPyodideScript();
+    const pyodideScriptPromise = loadPyodideScript();
+
+    let defaultItem = null;
+    let defaultInvTextPromise = null;
+    const manifestReady = manifestPromise.then((list) => {
+        setBundledInventories(list);
+        if (!BUNDLED_INVENTORIES.length) {
+            throw new Error(
+                "no inventories in inventories.json; check the build script"
+            );
+        }
+        populateInventoryPicker();
+        mark("manifest:end");
+        defaultItem = pickDefaultInventory(BUNDLED_INVENTORIES);
+        if (prerendered) {
+            defaultInvTextPromise = fetchInventoryText(defaultItem.file);
+            // Swallow early rejection here; awaited explicitly below.
+            defaultInvTextPromise.catch(() => {});
+        }
+    });
+
+    // Attach no-op handlers while pyodideScriptPromise is awaited so
+    // an early failure reports through Promise.all rather than firing
+    // a spurious unhandledrejection event.
+    bundleBytesPromise.catch(() => {});
+    manifestReady.catch(() => {});
+    await pyodideScriptPromise;
     const pyodidePromise = withTimeout(
         // packages: [] skips automatic load of pyodide-py / distutils.
         loadPyodide({ packages: [] }),
@@ -123,24 +162,20 @@ export async function bootPyodide({ prerendered = false } = {}) {
         "Pyodide startup",
     );
     const [pyodide, bundleBytes] = await Promise.all([
-        pyodidePromise, bundleBytesPromise,
+        pyodidePromise, bundleBytesPromise, manifestReady,
     ]);
     state.pyodide = pyodide;
     mark("pyodide:end");
     mark("bundle-fetch:end");
 
     if (prerendered) {
-        // Reveal the pre-rendered UI. The remaining ~170 ms of
-        // bundle mount + bridge init + inventory sync is shorter
-        // than human reaction-to-click time, so the user reaches a
-        // ready bridge by the time they decide what to click. The
-        // 90 ms yield lets the browser commit the overlay-hide as a
-        // paint frame before the synchronous pyimport blocks the
-        // main thread, and pads the reveal-to-ready gap to ~220 ms.
+        // Reveal the pre-rendered UI and yield one paint commit (two
+        // animation frames, capped at 32 ms for backgrounded tabs)
+        // before synchronous pyimport blocks the main thread.
         mark("overlay-hide");
         nodes.loadingOverlay.classList.add("hidden");
         setStatus("Almost ready…");
-        await new Promise((r) => setTimeout(r, 90));
+        await waitForNextPaint();
     }
 
     setLoadingStatus("Mounting Python sources…");
@@ -166,12 +201,13 @@ export async function bootPyodide({ prerendered = false } = {}) {
     relayoutSegments();
     setLoadingStatus("Loading default inventory…");
     mark("inventory:start");
-    const defaultItem = pickDefaultInventory(BUNDLED_INVENTORIES);
     if (prerendered) {
         // Panels already painted from bootstrap.json; only sync the
         // engine and status-bar facts. Status-only bridge skips the
         // full-summary deep-conversion this branch would discard.
-        const text = await fetchInventoryText(defaultItem.file);
+        const text = await (
+            defaultInvTextPromise || fetchInventoryText(defaultItem.file)
+        );
         const info = callBridge(
             "load_inventory_json_status_only", text, defaultItem.label,
         );
