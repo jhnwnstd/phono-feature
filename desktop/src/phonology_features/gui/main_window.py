@@ -268,12 +268,12 @@ class MainWindow(QMainWindow):
         # Seed the application palette so QMainWindow and system
         # dialogs pick up C['bg'] without a per-window stylesheet.
         apply_app_palette()
-        # 40 ms debounce for selection-change analysis: crisp enough to
-        # feel instant (matching the web) while still batching rapid
-        # multi-click bursts into one engine pass.
+        # 16 ms debounce (1 frame) for selection-change analysis: crisp
+        # single-click response while still batching rapid multi-click
+        # bursts into one engine pass.
         self._debounce = QTimer(self)
         self._debounce.setSingleShot(True)
-        self._debounce.setInterval(40)
+        self._debounce.setInterval(16)
         self._debounce.timeout.connect(self._run_pending_update)
         # Theme controller built before ``_build_ui`` because the
         # toolbar wires its toggle into the theme button click signal.
@@ -293,16 +293,17 @@ class MainWindow(QMainWindow):
         # as a "shake" on the user's first colorblind toggle). One
         # synthetic round-trip now lets Qt finish that work invisibly.
         self._warm_palette_cache()
-        # Build the PanPhon FeatureTable in a daemon thread so the first
-        # Editor "New" click does not pay the ~2 s panphon-data-load cost
-        # on the UI thread. The dialog's ``available_providers()`` hits a
-        # warm cache once the thread finishes; a sooner New click blocks
-        # on the same lock the daemon holds and gets the result as soon
-        # as it lands. Safe when ``panphon`` is not installed: the
-        # registry helper short-circuits on ``find_spec``.
+        # Defer PanPhon prewarm until after startup settles so importing
+        # pandas/pyarrow and compiling regexes never steals the GIL from
+        # the user's first clicks. Bound to ``self`` so closing the window
+        # early cancels the timer.
         from phonology_features.providers import prewarm_in_background
 
-        prewarm_in_background()
+        self._prewarm_timer = QTimer(self)
+        self._prewarm_timer.setSingleShot(True)
+        self._prewarm_timer.setInterval(2500)
+        self._prewarm_timer.timeout.connect(prewarm_in_background)
+        self._prewarm_timer.start()
 
     # ------------------------------------------------------------------
     # Session-state delegation. These names are the historical MainWindow
@@ -1003,6 +1004,7 @@ class MainWindow(QMainWindow):
         # slot then fires on a half-destroyed window. Calling stop()
         # is safe even if the timer is not active.
         self._debounce.stop()
+        self._prewarm_timer.stop()
         self._settings.remove("geometry")
         if self.isMaximized() or self.isFullScreen():
             normal = self.normalGeometry()
@@ -1931,12 +1933,17 @@ class MainWindow(QMainWindow):
             self._set_mode(Mode.FEAT_TO_SEG)
 
     def _run_pending_update(self) -> None:
-        """Fired by the debounce timer; dispatches to the active mode."""
-        with self._batched_updates():
-            if self._mode_ctrl.mode == Mode.SEG_TO_FEAT:
-                self._update_seg_to_feat()
-            else:
-                self._update_feat_to_seg()
+        """Fired by the debounce timer; dispatches to the active mode.
+
+        Intentionally avoids wrapping single clicks in
+        ``_batched_updates()``: toggling ``setUpdatesEnabled`` on the
+        whole window forces Qt to repaint every button instead of only
+        the ones whose state changed.
+        """
+        if self._mode_ctrl.mode == Mode.SEG_TO_FEAT:
+            self._update_seg_to_feat()
+        else:
+            self._update_feat_to_seg()
 
     def _apply_match_mode_btn(self) -> None:
         """Reflect ``self._match_mode`` on the panel-header button:

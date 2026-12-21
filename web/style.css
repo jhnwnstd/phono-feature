@@ -1415,12 +1415,16 @@ body[data-input="mouse"] .seg-btn:not([data-state="selected"]):not([data-state="
   background: transparent;
 }
 
-/* ---------- pair capsule ----------
-   A pair renders as ONE segmented capsule (rounded frame + shared fill
-   split by a faint 1px divider). Pill cells own their own edges so a
-   single selected cell's blue stops at the shared boundary. */
+/* ---------- pair / grid capsule ----------
+   A vowel pair or multi-row contrast grid renders as ONE segmented
+   capsule (shared rounded fill, independently-selectable borderless
+   cells). ALL borders — outer perimeter, rounded corner arcs, and
+   single-pass interior seams — are drawn by the child
+   ``.vowel-capsule-borders`` SVG overlay in vowel_chart.js so edges
+   stay strictly uniform thickness with zero doubled seams or clipped
+   corners. */
 .vowel-capsule {
-  gap: 0;  /* divider provides separation */
+  gap: 0;
   border-radius: var(--vowel-capsule-radius, 12px);
   background: var(--seg-default);
   overflow: hidden;
@@ -1428,53 +1432,10 @@ body[data-input="mouse"] .seg-btn:not([data-state="selected"]):not([data-state="
 .vowel-capsule > .seg-btn {
   border: none;
   border-radius: 0;
+  box-shadow: none;
+  outline: none;
   background: transparent;
 }
-.vowel-capsule:not(.vowel-capsule-grid) > .seg-btn {
-  border-top: var(--border-std) solid var(--border);
-  border-bottom: var(--border-std) solid var(--border);
-}
-.vowel-capsule:not(.vowel-capsule-grid) > .seg-btn:first-child {
-  border-left: var(--border-std) solid var(--border);
-}
-.vowel-capsule:not(.vowel-capsule-grid) > .seg-btn:last-child {
-  border-right: var(--border-std) solid var(--border);
-}
-/* Round end-cells' outer corners to the frame's INNER radius so a
-   filled cell meets the rounded frame crisply (avoids the sub-pixel
-   crescent smudge). Excluded from the grid layout only, where middle
-   cells lack the first/last-child hook (the aligned 2x2 goes through
-   the ``.vowel-capsule-grid`` branch and keeps square inner corners). */
-.vowel-capsule:not(.vowel-capsule-grid) > .seg-btn:first-child {
-  border-top-left-radius: calc(
-    var(--vowel-capsule-radius, 12px) - var(--border-std)
-  );
-  border-bottom-left-radius: calc(
-    var(--vowel-capsule-radius, 12px) - var(--border-std)
-  );
-}
-.vowel-capsule:not(.vowel-capsule-grid) > .seg-btn:last-child {
-  border-top-right-radius: calc(
-    var(--vowel-capsule-radius, 12px) - var(--border-std)
-  );
-  border-bottom-right-radius: calc(
-    var(--vowel-capsule-radius, 12px) - var(--border-std)
-  );
-}
-.vowel-capsule > .seg-btn + .seg-btn {
-  /* faint internal divider between the two variants */
-  border-left: 1px solid
-    color-mix(
-      in srgb,
-      var(--border) calc(var(--vowel-capsule-divider-alpha, 0.5) * 100%),
-      transparent
-    );
-}
-/* Per-cell hover + FILL cues (the primary state cue), shared by pill and
-   grid. The colour-blind line cue rides each PILL cell's OWN outline
-   (below), so only the stated cell is marked and its edge stays crisp --
-   no whole-pill frame that reads as "everything selected", no per-cell
-   outline stacked concentric inside a frame. */
 body[data-input="mouse"] .vowel-capsule > .seg-btn:not([data-state="selected"]):not([data-state="matched"]):hover {
   background: var(--accent-light);
 }
@@ -1492,101 +1453,50 @@ body[data-input="mouse"] .vowel-capsule > .seg-btn:not([data-state="selected"]):
   background: var(--seg-unmatched);
   color: var(--text-dim);
 }
-/* Colour only the stated pill cell's own outline (never the shared
-   divider). selected/matched/suggested all read as one solid blue
-   edge; suggested is distinguished by its lighter FILL, not style. */
-.vowel-capsule:not(.vowel-capsule-grid) > .seg-btn[data-state="selected"],
-.vowel-capsule:not(.vowel-capsule-grid) > .seg-btn[data-state="matched"],
-.vowel-capsule:not(.vowel-capsule-grid) > .seg-btn[data-state="suggested"] {
-  border-top-color: var(--accent);
-  border-bottom-color: var(--accent);
+.vowel-capsule-borders {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 2;
 }
-.vowel-capsule:not(.vowel-capsule-grid)
-  > .seg-btn[data-state="selected"]:first-child,
-.vowel-capsule:not(.vowel-capsule-grid)
-  > .seg-btn[data-state="matched"]:first-child,
-.vowel-capsule:not(.vowel-capsule-grid)
-  > .seg-btn[data-state="suggested"]:first-child {
-  border-left-color: var(--accent);
+.vowel-capsule-borders path {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
-.vowel-capsule:not(.vowel-capsule-grid)
-  > .seg-btn[data-state="selected"]:last-child,
-.vowel-capsule:not(.vowel-capsule-grid)
-  > .seg-btn[data-state="matched"]:last-child,
-.vowel-capsule:not(.vowel-capsule-grid)
-  > .seg-btn[data-state="suggested"]:last-child {
-  border-right-color: var(--accent);
+.vowel-capsule-borders path.capsule-edge-divider {
+  stroke: color-mix(
+    in srgb,
+    var(--border) calc(var(--vowel-capsule-divider-alpha, 0.5) * 100%),
+    transparent
+  );
+  stroke-width: 1px;
 }
-/* Unmatched keeps the dotted colour-blind cue, on its own outline only. */
-.vowel-capsule:not(.vowel-capsule-grid) > .seg-btn[data-state="unmatched"] {
-  border-top-style: dotted;
-  border-bottom-style: dotted;
+.vowel-capsule-borders path.capsule-edge-default {
+  stroke: var(--border);
+  stroke-width: var(--border-std);
 }
-.vowel-capsule:not(.vowel-capsule-grid)
-  > .seg-btn[data-state="unmatched"]:first-child {
-  border-left-style: dotted;
+.vowel-capsule-borders path.capsule-edge-unmatched {
+  stroke: var(--border);
+  stroke-width: var(--border-thin);
+  stroke-dasharray: 1 2;
 }
-.vowel-capsule:not(.vowel-capsule-grid)
-  > .seg-btn[data-state="unmatched"]:last-child {
-  border-right-style: dotted;
-}
-/* 2x2 / 3-cell contrast grid: single neutral frame at pill edge.
-   Per-cell selection cue rides an INSET box-shadow so a selected
-   variant reads as the same blue outline the rest of the chart uses
-   (STACK cells and horizontal pair capsules); box-shadow sits inside
-   the button's own box, so it never collides with the pill frame or
-   the interior dividers. Reason: 'state reads via fill only' left
-   base-and-variants pills with no border cue, which read as
-   inconsistent next to every other selected cell type. */
-.vowel-capsule-grid {
-  border: var(--border-std) solid var(--border);
-}
-.vowel-capsule-grid > .seg-btn[data-state="selected"],
-.vowel-capsule-grid > .seg-btn[data-state="matched"],
-.vowel-capsule-grid > .seg-btn[data-state="suggested"] {
-  box-shadow: inset 0 0 0 var(--border-thick) var(--accent);
-}
-.vowel-capsule-grid > .seg-btn[data-state="unmatched"] {
-  /* Dotted colour-blind cue (box-shadow can't dot). outline-offset
-     pulls the outline inside the button so it doesn't overpaint the
-     interior divider. */
-  outline: var(--border-thin) dotted var(--border);
-  outline-offset: calc(-1 * var(--border-thin));
+.vowel-capsule-borders path.capsule-edge-accent {
+  stroke: var(--accent);
+  stroke-width: var(--border-std);
 }
 
-/* Two-feature contrast set: 2-col grid override of the flex row.
-   Internal dividers appear only on cells with a left/top neighbour
-   so partial 3-entry sets show no divider into the empty corner. */
+/* Two-feature contrast set: 2-col grid override of the flex row. */
 .vowel-capsule-grid {
   display: grid;
   grid-template-columns: repeat(2, auto);
   gap: 0;
 }
-.vowel-capsule-grid > .seg-btn.vowel-capsule-div-l {
-  border-left: 1px solid
-    color-mix(
-      in srgb,
-      var(--border) calc(var(--vowel-capsule-divider-alpha, 0.5) * 100%),
-      transparent
-    );
-}
-.vowel-capsule-grid > .seg-btn.vowel-capsule-div-t {
-  border-top: 1px solid
-    color-mix(
-      in srgb,
-      var(--border) calc(var(--vowel-capsule-divider-alpha, 0.5) * 100%),
-      transparent
-    );
-}
 
 /* Grid-mode buttons STRETCH to fill their spanned cell rather than
-   sitting at their canonical 33x26 with dead space around them. Without
-   this override, a base-and-variants left cardinal that spans three
-   rows (33 wide x 78 tall grid cell) renders as a 33x26 button
-   floating inside a 78-tall empty box. the "unclickable dead space"
-   the user flagged. Stretching lets the whole cell absorb the click,
-   and the label centres naturally via the existing flex alignment on
-   ``.seg-btn`` (``align-items: center; justify-content: center``). */
+   sitting at their canonical 33x26 with dead space around them. */
 .vowel-capsule-grid > .seg-btn {
   width: 100%;
   height: 100%;

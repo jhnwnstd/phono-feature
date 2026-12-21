@@ -24,6 +24,7 @@ import {
     saveClearUndo,
     syncAnalysisActionButtons,
     syncUndoButtons,
+    triggerHaptic,
 } from "./analysis.js";
 import { MODE, _formatTpl, emptyFeatureSpec, makeOption } from "./config.js";
 import {
@@ -197,6 +198,7 @@ export function wireAnalysisTabs() {
                 .replace(/\n{3,}/g, "\n\n")
                 .trim();
             if (!text) return;
+            triggerHaptic();
             copyTextToClipboard(
                 text,
                 () => flashStatus(
@@ -217,6 +219,7 @@ export function wireClearButtons() {
     const wireClear = (btn, mode) =>
         btn.addEventListener("click", (ev) => {
             ev.stopPropagation();
+            triggerHaptic();
             saveClearUndo(mode === MODE.SEG_TO_FEAT ? "seg" : "feat");
             clearAll();
             syncUndoButtons();

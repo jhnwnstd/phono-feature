@@ -850,22 +850,13 @@ class VowelChartWidget(QWidget):
         # two variants. A small margin keeps the buttons off the frame
         # stroke so the rounded outline reads cleanly.
         layout.setSpacing(0)
-        margin = round(cs.BORDER_PX["std"])
-        layout.setContentsMargins(margin, margin, margin, margin)
+        layout.setContentsMargins(0, 0, 0, 0)
         added = False
-        # End cells round their OUTER corners so a selected cell's fill
-        # meets the rounded frame crisply (the left mate rounds its left
-        # corners, the right mate its right). Mirrors the web
-        # ``.vowel-capsule > .seg-btn:first-child / :last-child`` rule.
-        last = len(cell.entries) - 1
         per_btn_w = effective_button_width_px(len(cell.entries))
-        for idx, seg in enumerate(cell.entries):
+        for seg in cell.entries:
             btn = self._buttons.get(seg)
             if btn is not None:
                 btn.set_in_capsule(True)
-                btn.set_capsule_corner(
-                    "left" if idx == 0 else "right" if idx == last else ""
-                )
                 btn.setFixedWidth(per_btn_w)
                 btn.show()
                 layout.addWidget(btn)
@@ -906,8 +897,7 @@ class VowelChartWidget(QWidget):
         # No gaps so the capsule's painted dividers separate the cells.
         layout.setHorizontalSpacing(0)
         layout.setVerticalSpacing(0)
-        margin = round(cs.BORDER_PX["std"])
-        layout.setContentsMargins(margin, margin, margin, margin)
+        layout.setContentsMargins(0, 0, 0, 0)
         added = False
         for idx, seg in enumerate(cell.entries):
             btn = self._buttons.get(seg)
@@ -919,13 +909,6 @@ class VowelChartWidget(QWidget):
                 col, row = idx % 2, idx // 2
             col_span, row_span = _span_of(idx)
             btn.set_in_capsule(True)
-            btn.set_capsule_corner("")
-            # Multi-row grid: middle cells have no shared neighbour
-            # divider on left/right, so paint accent on all four sides
-            # when selected. Flex-row PAIR / single-row CONTRAST_SET
-            # cells route through their own fillers and stay at
-            # top+bottom accent only so their shared seams stay clean.
-            btn.set_in_grid_capsule(True)
             if col_span > 1 or row_span > 1:
                 # SegmentButton starts life at setFixedSize; widen the
                 # max + Expanding policy so a spanned button fills its
@@ -954,8 +937,7 @@ class VowelChartWidget(QWidget):
         """
         layout = QHBoxLayout(container)
         layout.setSpacing(0)
-        margin = round(cs.BORDER_PX["std"])
-        layout.setContentsMargins(margin, margin, margin, margin)
+        layout.setContentsMargins(0, 0, 0, 0)
         grid = cell.grid or ()
         indexed = [
             (grid[i][0] if i < len(grid) else i, seg)
@@ -963,16 +945,12 @@ class VowelChartWidget(QWidget):
         ]
         indexed.sort(key=lambda t: t[0])
         added = False
-        last = len(indexed) - 1
         per_btn_w = effective_button_width_px(len(indexed))
-        for pos, (_col, seg) in enumerate(indexed):
+        for _col, seg in indexed:
             btn = self._buttons.get(seg)
             if btn is None:
                 continue
             btn.set_in_capsule(True)
-            btn.set_capsule_corner(
-                "left" if pos == 0 else "right" if pos == last else ""
-            )
             btn.setFixedWidth(per_btn_w)
             btn.show()
             layout.addWidget(btn)

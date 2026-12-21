@@ -18,19 +18,28 @@ import {
 import { createRasterizedLabel } from "./measure.js";
 import { relayoutSegments } from "./segments.js";
 import { state } from "./state.js";
+import {
+    refreshCapsuleForButton,
+    refreshVowelCapsuleBorders,
+} from "./vowel_chart.js";
 
+
+const _coarsePointerMql = (
+    typeof window !== "undefined" && typeof window.matchMedia === "function"
+) ? window.matchMedia("(pointer: coarse)") : null;
+const _reducedMotionMql = (
+    typeof window !== "undefined" && typeof window.matchMedia === "function"
+) ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
 
 /** Subtle tactile pulse on coarse-pointer (touch) devices; silent
  *  no-op on desktop and when the user prefers reduced motion. */
-function triggerHaptic() {
+export function triggerHaptic() {
     try {
         if (
             typeof navigator !== "undefined"
             && typeof navigator.vibrate === "function"
-            && typeof window !== "undefined"
-            && typeof window.matchMedia === "function"
-            && window.matchMedia("(pointer: coarse)").matches
-            && !window.matchMedia("(prefers-reduced-motion: reduce)").matches
+            && _coarsePointerMql?.matches
+            && !_reducedMotionMql?.matches
         ) {
             navigator.vibrate(6);
         }
@@ -58,6 +67,7 @@ export function onSegmentClicked(seg) {
     for (const btn of state.seg_buttons.get(seg) || []) {
         btn.dataset.state = nextState;
         btn.setAttribute("aria-pressed", nextPressed);
+        refreshCapsuleForButton(btn);
     }
     scheduleAnalysis();
 }
@@ -270,6 +280,7 @@ export function activateMode(mode, { run = true } = {}) {
                     );
                 }
             }
+            refreshVowelCapsuleBorders(nodes.segGrid);
         }
     } else {
         state.selected_features = cloneFeatureSpec(transition.selected_features);
@@ -286,6 +297,7 @@ export function activateMode(mode, { run = true } = {}) {
                     }
                 }
             }
+            refreshVowelCapsuleBorders(nodes.segGrid);
         }
         _restoreFeatureQueryMarkers();
         syncAnalysisActionButtons();
@@ -303,7 +315,7 @@ export function activateMode(mode, { run = true } = {}) {
     relayoutSegments();
 }
 
-const ANALYSIS_DEBOUNCE_MS = 30;
+const ANALYSIS_DEBOUNCE_MS = 16;
 
 // True iff the user has any active query (segments in SEG mode,
 // features in FEAT mode). Single home so boot / mode / theme toggles
@@ -352,6 +364,7 @@ export function _applySegmentStates(stateFor) {
             }
         }
     }
+    refreshVowelCapsuleBorders(nodes.segGrid);
 }
 
 // ``segmentStates`` is sparse: it lists only the segments whose state
@@ -581,7 +594,7 @@ export function syncAnalysisActionButtons() {
     if (nodes.analysisCopyBtn) {
         const panel = getActiveAnalysisPanel();
         const text = panel
-            ? (panel.innerText || panel.textContent || "").trim()
+            ? (panel.textContent || "").trim()
             : "";
         nodes.analysisCopyBtn.disabled = !hasActiveSelection() || !text;
     }

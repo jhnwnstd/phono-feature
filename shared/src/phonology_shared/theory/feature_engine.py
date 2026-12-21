@@ -1266,16 +1266,11 @@ class FeatureEngine:
         for other, values in tuples.items():
             if other == segment:
                 continue
-            distances.append(
-                (
-                    other,
-                    sum(
-                        1
-                        for a, b in zip(target, values, strict=True)
-                        if a != b
-                    ),
-                )
-            )
+            dist = 0
+            for a, b in zip(target, values):
+                if a != b:
+                    dist += 1
+            distances.append((other, dist))
         distances.sort(key=lambda x: (x[1], x[0]))
         return distances[:n]
 

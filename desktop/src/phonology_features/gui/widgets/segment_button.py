@@ -75,23 +75,6 @@ class SegmentButton(QPushButton):
         # segmented-capsule cell style; it is reset when the pooled button
         # returns to the consonant grid.
         self._in_capsule: bool = False
-        # Which OUTER corners this cell rounds when it is an END cell of a
-        # capsule ("left" / "right" / "" for a middle cell). Rounding the
-        # end cells' outer corners to the frame's inner radius lets a
-        # selected cell's FILL meet the rounded frame crisply instead of a
-        # square fill the capsule mask clips at the corner, which left a
-        # faint seam of the shared fill (the "smudge"). Reset alongside
-        # ``_in_capsule`` when the pooled button returns to the grid.
-        self._capsule_corner: str = ""
-        # True when the button lives inside a GRID capsule (multi-row
-        # base-and-variants layout) rather than a flex-row PAIR capsule.
-        # Middle cells in a flex-row pair share their left/right seams
-        # with a neighbour and defer them to the capsule's faint divider,
-        # so only top+bottom carry the accent when selected. Middle cells
-        # in a grid capsule have no neighbour divider on those sides, so
-        # they paint accent on all four sides. Reset with ``_in_capsule``
-        # when the pooled button returns to the consonant grid.
-        self._in_grid_capsule: bool = False
         # Number of manner classes this glyph renders in (a display count
         # from the producer's grouping): >1 marks a multi-membership
         # consonant so ``paintEvent`` can annotate that it is ONE segment
@@ -306,23 +289,13 @@ class SegmentButton(QPushButton):
         painter.end()
 
     def _capsule_style(self, state: SegmentState) -> str:
-        """QSS for this button as a cell INSIDE a vowel pair capsule.
+        """QSS for this button inside a vowel capsule.
 
-        Each cell paints ITS OWN slice of the pill outline (top + bottom,
-        plus the rounded end cap on an END cell) via
-        :meth:`_capsule_border_css`, coloured by THIS cell's state, so
-        only a stated cell reads selected; the pill is never painted as
-        one selected unit. The shared boundary between two cells is left
-        to the capsule's faint divider (see :class:`VowelPairCapsule`), so
-        a selected cell's blue stops at the divider instead of bleeding
-        onto its neighbour. Fill (+ text colour / weight) is the primary
-        state cue; selected / matched / suggested all read as one SOLID
-        blue edge (suggested is told apart by its lighter fill, not a
-        frayed dashed line). Built per-instance (capsule cells are the
-        rare case, not worth a second theme cache).
+        Fill, text colour, and weight only; borders are painted once in
+        a single anti-aliased overlay pass by :class:`VowelPairCapsule`
+        so adjacent highlighted cells never double their shared seam.
         """
-        radius = self._capsule_radius_css()
-        border = self._capsule_border_css(state)
+        base = "border: none; border-radius: 0px;"
         if state in (SegmentState.SELECTED, SegmentState.MATCHED):
             fill = (
                 C["seg_selected"]
@@ -331,110 +304,42 @@ class SegmentButton(QPushButton):
             )
             return (
                 f"QPushButton {{ background-color: {fill}; color: #FFFFFF;"
-                f" {border} {radius} font-weight: bold; }}"
+                f" {base} font-weight: bold; }}"
             )
         if state == SegmentState.SUGGESTED:
-            # Natural-class COMPLETION: this cell's own accent_light fill
-            # plus a SOLID accent edge on its own outline (below). Solid,
-            # not dashed: a dashed stroke frayed on the pill's rounded cap;
-            # the lighter fill, not the line style, sets it apart from a
-            # hard selection.
             return (
                 f"QPushButton {{ background-color: {C['accent_light']};"
-                f" color: {C['accent']}; {border} {radius} }}"
+                f" color: {C['accent']}; {base} }}"
             )
         if state == SegmentState.UNMATCHED:
             return (
                 f"QPushButton {{ background-color: {C['seg_unmatched']};"
-                f" color: {C['text_dim']};"
-                f" {border} {radius} }}"
+                f" color: {C['text_dim']}; {base} }}"
             )
-        # DEFAULT: transparent so the capsule's shared fill shows
-        # through; hover / press / click (:checked) read as the accent cue.
         return (
             f"QPushButton {{ background-color: transparent;"
-            f" color: {C['text']}; {border} {radius} }}"
+            f" color: {C['text']}; {base} }}"
             f" QPushButton:hover {{"
             f" background-color: {C['accent_light']}; }}"
             f" QPushButton:pressed {{"
-            f" background-color: {C['accent_light']};"
-            f" border-color: {C['accent']}; }}"
+            f" background-color: {C['accent_light']}; }}"
             f" QPushButton:checked {{"
             f" background-color: {C['seg_selected']}; color: #FFFFFF;"
             f" font-weight: bold; }}"
         )
 
-    def _capsule_border_css(self, state: SegmentState) -> str:
-        """Per-side border QSS for this capsule cell's own outline.
-
-        Top and bottom are always drawn; the OUTER end cap is drawn only
-        on an END cell (``_capsule_corner`` "left" / "right"); the side
-        that faces a neighbour draws NO border, leaving that shared edge
-        to the capsule's faint divider so adjacent cells never double a
-        line there. The colour-blind cue rides the LINE: solid accent for
-        selected / matched / suggested, dotted for unmatched, solid
-        neutral for default; constant ``--border-std`` width in every
-        state so a state change never resizes the cell.
-        """
-        std = f"{cs.BORDER_PX['std']:g}px"
-        if state in (
-            SegmentState.SELECTED,
-            SegmentState.MATCHED,
-            SegmentState.SUGGESTED,
-        ):
-            spec = f"{std} solid {C['accent']}"
-        elif state == SegmentState.UNMATCHED:
-            spec = f"{std} dotted {C['border']}"
-        else:
-            spec = f"{std} solid {C['border']}"
-        parts = [f"border-top: {spec};", f"border-bottom: {spec};"]
-        # End cells in a flex-row PAIR capsule paint accent on the OUTER
-        # side and defer the INNER (neighbour-shared) side to the
-        # capsule's faint divider. Middle cells in a flex-row PAIR share
-        # BOTH sides with a neighbour and defer both. Middle cells in a
-        # GRID capsule have no neighbour divider on left/right (the grid
-        # dividers live on top/left of ``div-t`` / ``div-l`` cells), so
-        # they must paint all four sides or a selected variant reads as
-        # two horizontal accent stripes instead of a full outline.
-        if self._capsule_corner == "left":
-            left, right = spec, "none"
-        elif self._capsule_corner == "right":
-            left, right = "none", spec
-        elif self._in_grid_capsule:
-            left = right = spec
-        else:
-            left = right = "none"
-        parts.append(f"border-left: {left};")
-        parts.append(f"border-right: {right};")
-        return " ".join(parts)
-
-    def _capsule_radius_css(self) -> str:
-        """Border-radius QSS for this capsule cell. Middle cells stay
-        square; an END cell rounds only its two OUTER corners to the
-        frame's INNER radius (capsule radius minus the frame stroke) so
-        its fill curves to meet the rounded frame cleanly. Inner (divider)
-        corners stay square so the group still reads as one pill."""
-        if self._capsule_corner not in ("left", "right"):
-            return "border-radius: 0px;"
-        r = cs.VOWEL_CAPSULE_RADIUS_PX - cs.BORDER_PX["std"]
-        side = "left" if self._capsule_corner == "left" else "right"
-        other = "right" if side == "left" else "left"
-        return (
-            f"border-top-{side}-radius: {r:g}px;"
-            f" border-bottom-{side}-radius: {r:g}px;"
-            f" border-top-{other}-radius: 0px;"
-            f" border-bottom-{other}-radius: 0px;"
-        )
-
     def _refresh_css(self) -> None:
         """Re-apply the current state's stylesheet, honouring the
         per-instance capsule-mode override on top of the shared
-        per-theme cache. In capsule mode each cell paints its OWN
-        state-coloured outline, so setting its stylesheet repaints
-        everything a state change touches; the capsule frame no longer
-        reflects state, so no parent repaint is needed."""
+        per-theme cache. In capsule mode the parent capsule's overlay
+        draws every border, so ask it to repaint on state changes."""
         if self._in_capsule:
             set_css(self, self._capsule_style(self._state))
+            parent = self.parentWidget()
+            if parent is not None:
+                refresh = getattr(parent, "refresh_borders", None)
+                if callable(refresh):
+                    refresh()
             return
         set_css(self, self._styles[self._state])
 
@@ -442,35 +347,10 @@ class SegmentButton(QPushButton):
         """Toggle the flat 'cell inside a pair capsule' styling. Reset
         to ``False`` when the pooled button returns to the consonant
         grid so it never renders borderless there."""
-        if not in_capsule:
-            self._capsule_corner = ""
-            self._in_grid_capsule = False
         if self._in_capsule == in_capsule:
             return
         self._in_capsule = in_capsule
         self._refresh_css()
-
-    def set_in_grid_capsule(self, in_grid_capsule: bool) -> None:
-        """Mark this cell as living in a GRID capsule (multi-row base-
-        and-variants layout). Middle grid cells paint accent on all four
-        sides when selected; flex-row PAIR middle cells stay at top+
-        bottom only so shared seams stay clean. Only meaningful when
-        ``_in_capsule`` is True; auto-cleared by ``set_in_capsule(False)``.
-        """
-        if self._in_grid_capsule == in_grid_capsule:
-            return
-        self._in_grid_capsule = in_grid_capsule
-        if self._in_capsule:
-            self._refresh_css()
-
-    def set_capsule_corner(self, corner: str) -> None:
-        """Set which OUTER corners this END cell rounds inside a capsule
-        ("left" / "right" / "" for a middle cell)."""
-        if self._capsule_corner == corner:
-            return
-        self._capsule_corner = corner
-        if self._in_capsule:
-            self._refresh_css()
 
     def contextMenuEvent(self, event: QContextMenuEvent | None) -> None:
         """Emit ``right_clicked`` with the segment string. MainWindow

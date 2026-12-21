@@ -478,6 +478,7 @@ export function _buildVowelChart(chart) {
                 Math.max(0, silDraw.bottom_left * dw) + "px",
             );
             _refreshVowelStackClamp(dataEl);
+            refreshVowelCapsuleBorders(dataEl);
         };
         requestAnimationFrame(refreshPolygon);
         attachResizeObserver(
@@ -816,15 +817,15 @@ function _refreshVowelStackClamp(dataEl) {
 // ``_buildVowelCellStack`` for why.
 function _buildVowelCellPair(segs, kind) {
     const cell = document.createElement("div");
-    // vowel-capsule = one segmented capsule (single outer frame,
-    // shared fill, faint 1px divider) with independently-selectable
-    // mates. Per-cell borders flattened by CSS.
+    // vowel-capsule = one segmented capsule with a single-pass SVG
+    // border overlay painted over independently-selectable cells.
     cell.className = "vowel-chart-cell vowel-chart-cell-pair vowel-capsule";
     if (kind) cell.dataset.pairKind = kind;
     _applyHorizontalDensity(cell, segs.length);
     for (const seg of segs) {
         cell.appendChild(_buildSegmentButton(seg));
     }
+    _attachCapsuleBorderOverlay(cell);
     return cell;
 }
 
@@ -878,6 +879,7 @@ function _buildVowelCellContrastSet(segs, grid, spans) {
             .map((seg, i) => ({ seg, col: coords[i][0] }))
             .sort((a, b) => a.col - b.col);
         for (const { seg } of ordered) cell.appendChild(_buildSegmentButton(seg));
+        _attachCapsuleBorderOverlay(cell);
         return cell;
     }
     cell.className =
@@ -908,10 +910,230 @@ function _buildVowelCellContrastSet(segs, grid, spans) {
             const [colSpan, rowSpan] = spanOf(i);
             btn.style.gridColumn = `${col + 1} / span ${colSpan}`;
             btn.style.gridRow = `${row + 1} / span ${rowSpan}`;
-            if (col > 0) btn.classList.add("vowel-capsule-div-l");
-            if (row > 0) btn.classList.add("vowel-capsule-div-t");
         }
         cell.appendChild(btn);
     });
+    _attachCapsuleBorderOverlay(cell);
     return cell;
+}
+
+const _CAPSULE_TOL = 2;
+const _CAPSULE_SVG_NS = "http://www.w3.org/2000/svg";
+
+function _capsuleStateTier(st) {
+    if (st === "selected" || st === "matched") return 2;
+    if (st === "suggested") return 1;
+    return 0;
+}
+
+function _capsuleOuterKind(st) {
+    if (st === "selected" || st === "matched" || st === "suggested") {
+        return "accent";
+    }
+    if (st === "unmatched") return "unmatched";
+    return "default";
+}
+
+function _attachCapsuleBorderOverlay(cell) {
+    const svg = document.createElementNS(_CAPSULE_SVG_NS, "svg");
+    svg.setAttribute("class", "vowel-capsule-borders");
+    svg.setAttribute("aria-hidden", "true");
+    cell.appendChild(svg);
+}
+
+function _renderCapsuleBorders(capsule) {
+    const svg = capsule.querySelector(":scope > .vowel-capsule-borders");
+    if (!svg || !capsule.isConnected) return;
+    const btns = Array.from(capsule.querySelectorAll(":scope > .seg-btn"));
+    if (btns.length === 0) return;
+
+    const w = capsule.clientWidth;
+    const h = capsule.clientHeight;
+    if (w <= 0 || h <= 0) return;
+
+    // Skip geometry reads, path rebuilds, and DOM writes when neither
+    // the capsule size nor any child state changed since the last pass.
+    let stateSig = `${w}x${h}`;
+    for (let i = 0; i < btns.length; i++) {
+        stateSig += `|${btns[i].dataset.state || "default"}`;
+    }
+    if (capsule._borderSig === stateSig) return;
+    capsule._borderSig = stateSig;
+
+    // Cache border tokens once per capsule (colors track live CSS vars).
+    let tokens = capsule._borderTokens;
+    if (!tokens) {
+        const cs = getComputedStyle(capsule);
+        const readPx = (name, fallback) => {
+            const v = parseFloat(cs.getPropertyValue(name));
+            return Number.isFinite(v) ? v : fallback;
+        };
+        tokens = {
+            radius: readPx("--vowel-capsule-radius", 12),
+            stdW: readPx("--border-std", 1.5),
+        };
+        capsule._borderTokens = tokens;
+    }
+    const r = Math.min(tokens.radius, w / 2, h / 2);
+    const stdW = tokens.stdW;
+    const half = stdW / 2;
+    const rIn = Math.max(0, r - half);
+
+    const rects = btns.map((btn) => ({
+        x0: btn.offsetLeft,
+        y0: btn.offsetTop,
+        x1: btn.offsetLeft + btn.offsetWidth,
+        y1: btn.offsetTop + btn.offsetHeight,
+        st: btn.dataset.state || "default",
+    }));
+
+    const paths = { divider: [], default: [], unmatched: [], accent: [] };
+    const f = (n) => Number(n.toFixed(2));
+    const clampEnd = (val, limit) => (
+        val <= _CAPSULE_TOL ? half : val >= limit - _CAPSULE_TOL ? limit - half : val
+    );
+    const addLine = (kind, x0, y0, x1, y1) => {
+        paths[kind].push(`M${f(x0)} ${f(y0)}L${f(x1)} ${f(y1)}`);
+    };
+
+    const emitSide = (idx, side) => {
+        const rc = rects[idx];
+        const vertical = side === "left" || side === "right";
+        const pos = side === "left" ? rc.x0 : side === "right" ? rc.x1
+            : side === "top" ? rc.y0 : rc.y1;
+        const lo = vertical ? rc.y0 : rc.x0;
+        const hi = vertical ? rc.y1 : rc.x1;
+        const splits = new Set([lo, hi]);
+        const neighbors = [];
+        for (let j = 0; j < rects.length; j++) {
+            if (j === idx) continue;
+            const o = rects[j];
+            if (vertical) {
+                const target = side === "left" ? o.x1 : o.x0;
+                if (
+                    Math.abs(target - pos) <= _CAPSULE_TOL
+                    && o.y0 < hi - _CAPSULE_TOL && o.y1 > lo + _CAPSULE_TOL
+                ) {
+                    neighbors.push([j, o.y0, o.y1]);
+                    if (o.y0 > lo + _CAPSULE_TOL && o.y0 < hi - _CAPSULE_TOL) splits.add(o.y0);
+                    if (o.y1 > lo + _CAPSULE_TOL && o.y1 < hi - _CAPSULE_TOL) splits.add(o.y1);
+                }
+            } else {
+                const target = side === "top" ? o.y1 : o.y0;
+                if (
+                    Math.abs(target - pos) <= _CAPSULE_TOL
+                    && o.x0 < hi - _CAPSULE_TOL && o.x1 > lo + _CAPSULE_TOL
+                ) {
+                    neighbors.push([j, o.x0, o.x1]);
+                    if (o.x0 > lo + _CAPSULE_TOL && o.x0 < hi - _CAPSULE_TOL) splits.add(o.x0);
+                    if (o.x1 > lo + _CAPSULE_TOL && o.x1 < hi - _CAPSULE_TOL) splits.add(o.x1);
+                }
+            }
+        }
+        const pts = Array.from(splits).sort((a, b) => a - b);
+        for (let s = 0; s < pts.length - 1; s++) {
+            const a = pts[s];
+            const b = pts[s + 1];
+            if (b - a <= _CAPSULE_TOL) continue;
+            const mid = (a + b) * 0.5;
+            const match = neighbors.find(
+                ([, n0, n1]) => mid >= n0 - _CAPSULE_TOL && mid <= n1 + _CAPSULE_TOL,
+            );
+            if (match) {
+                const nb = match[0];
+                if (idx < nb) {
+                    const kind = _capsuleStateTier(rc.st) !== _capsuleStateTier(rects[nb].st)
+                        ? "accent"
+                        : "divider";
+                    const limit = vertical ? h : w;
+                    const ca = clampEnd(a, limit);
+                    const cb = clampEnd(b, limit);
+                    if (vertical) addLine(kind, pos, ca, pos, cb);
+                    else addLine(kind, ca, pos, cb, pos);
+                }
+            } else {
+                const kind = _capsuleOuterKind(rc.st);
+                if (vertical) {
+                    const onL = pos <= _CAPSULE_TOL;
+                    const onR = pos >= w - _CAPSULE_TOL;
+                    const px = onL ? half : onR ? w - half : pos;
+                    const ca = (onL || onR) && a <= _CAPSULE_TOL ? Math.max(a, r) : a;
+                    const cb = (onL || onR) && b >= h - _CAPSULE_TOL ? Math.min(b, h - r) : b;
+                    if (cb > ca) addLine(kind, px, ca, px, cb);
+                } else {
+                    const onT = pos <= _CAPSULE_TOL;
+                    const onB = pos >= h - _CAPSULE_TOL;
+                    const py = onT ? half : onB ? h - half : pos;
+                    const ca = (onT || onB) && a <= _CAPSULE_TOL ? Math.max(a, r) : a;
+                    const cb = (onT || onB) && b >= w - _CAPSULE_TOL ? Math.min(b, w - r) : b;
+                    if (cb > ca) addLine(kind, ca, py, cb, py);
+                }
+            }
+        }
+    };
+
+    for (let i = 0; i < rects.length; i++) {
+        emitSide(i, "left");
+        emitSide(i, "right");
+        emitSide(i, "top");
+        emitSide(i, "bottom");
+    }
+
+    if (rIn > 0) {
+        const cornerDefs = [
+            [0, 0, `M${f(half)} ${f(r)}A${f(rIn)} ${f(rIn)} 0 0 1 ${f(r)} ${f(half)}`],
+            [w, 0, `M${f(w - r)} ${f(half)}A${f(rIn)} ${f(rIn)} 0 0 1 ${f(w - half)} ${f(r)}`],
+            [w, h, `M${f(w - half)} ${f(h - r)}A${f(rIn)} ${f(rIn)} 0 0 1 ${f(w - r)} ${f(h - half)}`],
+            [0, h, `M${f(r)} ${f(h - half)}A${f(rIn)} ${f(rIn)} 0 0 1 ${f(half)} ${f(h - r)}`],
+        ];
+        for (const [kx, ky, d] of cornerDefs) {
+            const owner = rects.find(
+                (rc) => kx >= rc.x0 - _CAPSULE_TOL && kx <= rc.x1 + _CAPSULE_TOL
+                    && ky >= rc.y0 - _CAPSULE_TOL && ky <= rc.y1 + _CAPSULE_TOL,
+            );
+            if (owner) paths[_capsuleOuterKind(owner.st)].push(d);
+        }
+    }
+
+    const viewBox = `0 0 ${w} ${h}`;
+    if (svg.getAttribute("viewBox") !== viewBox) {
+        svg.setAttribute("viewBox", viewBox);
+    }
+    // Reuse the 4 layer <path> nodes instead of recreating DOM nodes.
+    let pathNodes = svg._pathNodes;
+    if (!pathNodes) {
+        pathNodes = {};
+        for (const kind of ["divider", "default", "unmatched", "accent"]) {
+            const p = document.createElementNS(_CAPSULE_SVG_NS, "path");
+            p.setAttribute("class", `capsule-edge-${kind}`);
+            svg.appendChild(p);
+            pathNodes[kind] = p;
+        }
+        svg._pathNodes = pathNodes;
+    }
+    for (const kind of ["divider", "default", "unmatched", "accent"]) {
+        const d = paths[kind].join("");
+        const p = pathNodes[kind];
+        if (d) p.setAttribute("d", d);
+        else p.removeAttribute("d");
+    }
+}
+
+/** Recompute the border overlay for the single capsule owning ``btn``,
+ *  if any. No-op for consonant buttons and standalone vowel chips. */
+export function refreshCapsuleForButton(btn) {
+    if (!btn || !btn.parentElement) return;
+    const parent = btn.parentElement;
+    if (parent.classList.contains("vowel-capsule")) {
+        _renderCapsuleBorders(parent);
+    }
+}
+
+/** Recompute the single-pass SVG border overlay for every vowel
+ *  capsule under ``root`` (defaults to ``document``). Called once per
+ *  selection state batch and on vowel-chart layout refresh. */
+export function refreshVowelCapsuleBorders(root = document) {
+    if (!root) return;
+    const capsules = root.querySelectorAll(".vowel-capsule");
+    for (const cap of capsules) _renderCapsuleBorders(cap);
 }
