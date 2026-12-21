@@ -107,12 +107,12 @@ def test_reopen_keeps_new_editor_reference_when_old_destroyed(
     qapp.processEvents()
 
 
-def test_deferred_mode_refresh_safe_after_window_deleted(qapp) -> None:
-    """The fire-and-forget ``QTimer.singleShot`` that schedules the
-    deferred analysis refresh can fire one tick after the window is
-    torn down (toggle mode, then immediately close). The callback must
-    bail when the underlying C++ object is already deleted instead of
-    crashing with "wrapped C/C++ object has been deleted"."""
+def test_deferred_mode_refresh_dies_with_window(qapp) -> None:
+    """A mode toggle defers the analysis refresh. It must be scheduled
+    on a timer the window owns, so tearing the window down (toggle
+    mode, then immediately close) cancels it instead of firing a
+    callback into deleted widgets ("wrapped C/C++ object has been
+    deleted")."""
     from PyQt6 import sip
 
     from phonology_features.gui.main_window import MainWindow
@@ -120,13 +120,15 @@ def test_deferred_mode_refresh_safe_after_window_deleted(qapp) -> None:
     inv = str(_INV_DIR / "hayes_features.json")
     w = MainWindow()
     w._load_path(inv)
-    ctrl = w._mode_ctrl
+    current = w._mode_ctrl.mode
+    w._set_mode(
+        "seg_to_feat" if current.value == "feat_to_seg" else "feat_to_seg"
+    )
+    timer = w._debounce
+    assert timer.isActive(), "the mode toggle must defer its refresh"
+    assert timer.parent() is w
 
-    # Tear down the window's C++ object while the Python wrappers (held
-    # by the controller's bound method) live on, exactly the state a
-    # pending singleShot fires in during shutdown.
     sip.delete(w)
-    assert sip.isdeleted(w)
-
-    # Must not raise: the guard short-circuits on the deleted window.
-    ctrl._deferred_refresh_analysis()
+    assert sip.isdeleted(timer)
+    # Nothing pending can fire into the deleted window.
+    qapp.processEvents()

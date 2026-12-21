@@ -221,7 +221,7 @@ def test_mode_switch_preserves_features_tab(window, qapp):
     window.analysis.tabs.setCurrentIndex(window.analysis._TAB_FEATURES_IDX)
     window._set_mode("feat_to_seg")
     qapp.processEvents()
-    qapp.processEvents()  # drain the QTimer.singleShot deferred refresh
+    qapp.processEvents()  # drain the deferred analysis refresh timer
     assert window.analysis.tabs.currentIndex() == (
         window.analysis._TAB_FEATURES_IDX
     ), "FEAT mode must preserve Features tab"

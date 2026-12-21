@@ -39,8 +39,8 @@ def test_class_state_resets_on_mode_swap_to_feat(
     )
 
     window._set_mode("feat_to_seg")
-    # apply_phases schedules ``_deferred_refresh_analysis`` via a
-    # zero-delay singleShot; pump the queue so it fires.
+    # apply_phases schedules the analysis refresh on the window's
+    # zero-interval timer; pump the queue so it fires.
     qapp.processEvents()
 
     assert window.analysis._class_state == "neutral", (

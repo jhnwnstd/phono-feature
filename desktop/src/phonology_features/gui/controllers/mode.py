@@ -15,9 +15,6 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from PyQt6 import sip
-from PyQt6.QtCore import QTimer
-
 from phonology_features.gui.widgets import SegmentState
 from phonology_shared.presentation.mode_logic import (
     Mode,
@@ -71,19 +68,21 @@ class ModeController:
 
         * **Visible stage**: panel chrome, row interactivity,
           segment-button states, feature-row states. Everything that
-          paints the new mode's framing. Held inside a single
-          ``setUpdatesEnabled(False/True)`` so the user sees one clean
-          swap, not a flicker as each piece changes. The status bar is
-          deliberately not touched here. It shows only the persistent
-          inventory summary, and mode hints live in the segment pane's
-          own hint label, not the bottom border.
+          paints the new mode's framing. It runs synchronously, so Qt
+          cannot paint between its steps; only the widgets it actually
+          changes repaint, in one pass. The status bar is deliberately
+          not touched here. It shows only the persistent inventory
+          summary, and mode hints live in the segment pane's own hint
+          label, not the bottom border.
         * **Deferred stage**: ``refresh_analysis``, which re-renders
-          the analysis pane (heavy ``setHtml`` work, ~30 ms on the
-          slower direction). Posted to the next event-loop tick via
-          ``QTimer.singleShot(0, ...)``. The user sees the mode swap
-          repaint first, and the analysis content fills in one frame
-          later, so the perceived transition is two short steps
-          instead of one long blocking one.
+          the analysis pane (heavy ``setHtml`` work). Scheduled on the
+          window's zero-interval analysis timer, which fires only after
+          the queued paint of the visible stage, so the mode swap is on
+          screen before the analysis work starts. A zero-delay
+          ``QTimer.singleShot`` would not do that: Qt delivers it as a
+          normal-priority posted event, ahead of the low-priority paint
+          request. Owning the timer on the window also cancels a pending
+          refresh when the window closes.
 
         No ``analysis.clear()`` call here. The deferred refresh ends
         in :py:meth:`AnalysisPanel.set_sections`, which overwrites the
@@ -92,31 +91,11 @@ class ModeController:
         force the Class tab on every toggle (the user-visible
         regression this branch fixed).
         """
-        with self._w._batched_updates():
-            self.apply_panel_chrome()
-            self.apply_row_interactivity()
-            self.restore_segment_selection()
-            self.restore_feature_selection()
-        QTimer.singleShot(0, self._deferred_refresh_analysis)
-
-    def _deferred_refresh_analysis(self) -> None:
-        """Re-run the active mode's analysis after the visible mode-
-        switch frame has already painted. See :py:meth:`apply_phases`
-        for the staging rationale. The mode may have flipped again
-        between scheduling and firing (rapid toggles); the
-        ``refresh_analysis`` body already reads the live mode and
-        selections so this is safe to call unconditionally.
-
-        The ``QTimer.singleShot`` that schedules this is fire-and-forget
-        and cannot be cancelled, so it can still fire one tick after the
-        window has been torn down (toggle mode, then immediately close).
-        ``refresh_analysis`` touches the window's widgets, so bail if
-        Qt has already deleted the underlying C++ object to avoid a
-        "wrapped C/C++ object has been deleted" crash on shutdown.
-        """
-        if sip.isdeleted(self._w):
-            return
-        self.refresh_analysis()
+        self.apply_panel_chrome()
+        self.apply_row_interactivity()
+        self.restore_segment_selection()
+        self.restore_feature_selection()
+        self._w._debounce.start()
 
     def save_outgoing_state(self, target_mode: Mode | str) -> None:
         """Snapshot the current mode's exact state and project it into

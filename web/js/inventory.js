@@ -21,6 +21,7 @@ import {
     fetchInventoryText,
     nodes,
     setStatus,
+    waitForNextPaint,
 } from "./infra.js";
 import { escapeHtml, openDialog } from "./measure.js";
 import { renderSegmentsWithVisibility } from "./segments.js";
@@ -469,6 +470,11 @@ export function ensurePhoibleLoaded() {
                 _fetchPhoibleIndex(),
                 _fetchPhoibleData(),
             ]);
+            // Both texts are usually already prefetched, so the awaits
+            // above settle as microtasks inside the click's task. Yield
+            // a paint first or the dialog and its spinner would not
+            // appear until the parse below had finished.
+            await waitForNextPaint();
             callBridge("phoible_load_index", indexText);
             callBridge("phoible_load_data", dataText);
             // The bridge now owns the parsed tables in the WASM heap, so

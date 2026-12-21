@@ -241,6 +241,36 @@ export function withTimeout(promise, ms, label) {
     return Promise.race([promise, stall]).finally(() => clearTimeout(timer));
 }
 
+/** Wait for one paint commit, capped at 32 ms so backgrounded tabs
+ *  (where rAF never fires) do not stall. Awaited before a long
+ *  synchronous bridge call (boot ``pyimport``, the PHOIBLE parse) so the
+ *  UI just revealed or opened paints before the main thread blocks.
+ *
+ *  Resolves in a task posted from the rAF callback, which runs right
+ *  after that frame is painted (0 to 17 ms at 60 Hz). Waiting for a
+ *  second rAF instead takes 16 to 33 ms, so the 32 ms cap often won the
+ *  race and the blocking call ran before anything had painted. */
+export function waitForNextPaint() {
+    return new Promise((resolve) => {
+        let done = false;
+        const finish = () => {
+            if (done) return;
+            done = true;
+            resolve();
+        };
+        const timer = setTimeout(finish, 32);
+        if ("requestAnimationFrame" in window) {
+            window.requestAnimationFrame(() => {
+                if (done) return;
+                setTimeout(() => {
+                    clearTimeout(timer);
+                    finish();
+                }, 0);
+            });
+        }
+    });
+}
+
 // Bounded LRU of inventory JSON text keyed by URL.
 const INVENTORY_CACHE_MAX = 8;
 const inventoryTextCache = new Map();

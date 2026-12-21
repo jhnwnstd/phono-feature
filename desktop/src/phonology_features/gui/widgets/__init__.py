@@ -30,9 +30,7 @@ __all__ = [
     "SegmentButton",
     "SegmentGridWidget",
     "SegmentState",
-    # Test-internal helpers kept exported because at least one test
-    # imports them directly. ``_class_state_stylesheet`` is also
-    # shared with the analysis-popup surface.
+    # Test-internal helpers kept exported for direct test imports.
     "_CopyableTextEdit",
     "_class_state_stylesheet",
 ]

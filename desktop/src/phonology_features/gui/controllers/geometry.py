@@ -92,12 +92,6 @@ class GeometryController:
         # fit_window_to_size while another is still in its finally)
         # doesn't drop the outer guard when the inner call exits.
         self._programmatic_geom_depth: int = 0
-        # Re-entrancy guard while fit_to_content() pumps processEvents()
-        # so nested triggers cannot run two fits simultaneously. If a
-        # nested trigger fires mid-fit, replay once after the outer fit
-        # finishes instead of silently dropping it.
-        self._fitting: bool = False
-        self._refit_pending: bool = False
 
     # ------------------------------------------------------------------
     # Screen / clamping
@@ -233,23 +227,12 @@ class GeometryController:
         """
         if sip.isdeleted(self._w):
             return
-        if self._fitting:
-            self._refit_pending = True
-            return
-        self._fitting = True
-        self._refit_pending = False
-        try:
-            self._fit_to_content_once()
-            if self._refit_pending and not sip.isdeleted(self._w):
-                self._refit_pending = False
-                self._fit_to_content_once()
-        finally:
-            self._refit_pending = False
-            self._fitting = False
-
-    def _fit_to_content_once(self) -> None:
-        """Single pass of :py:meth:`fit_to_content`."""
-        QApplication.processEvents()
+        # No event pumping here: every measurement below is either a
+        # layout ``sizeHint`` (computed on demand from the live layout)
+        # or a shared helper reading inventory data, so nothing needs a
+        # drained queue. Pumping used to paint the pre-fit layout once,
+        # then again after the splitter resize, and forced a re-entrancy
+        # guard because a nested trigger could land mid-fit.
         # Seg panel sticks to its natural content width. Extra
         # horizontal room belongs to the feature pane (stretch=1 on
         # the splitter), not to dead space after the vowels.

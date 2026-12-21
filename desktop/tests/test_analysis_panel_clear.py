@@ -31,7 +31,8 @@ def test_clear_resets_class_state_to_neutral(panel: AnalysisPanel) -> None:
     assert panel._class_state == "not_natural"
     panel.clear()
     assert panel._class_state == "neutral"
-    stylesheet = panel.tabs.styleSheet()
+    # The verdict tint lives on the tab bar (see _class_state_stylesheet).
+    stylesheet = panel._tab_bar.styleSheet()
     assert (
         "natural" not in stylesheet.lower() or "neutral" in stylesheet.lower()
     )

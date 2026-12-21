@@ -805,7 +805,11 @@ dialog input[type="text"]:focus-visible {
 
 /* Tactile press feedback & crisp short transitions for interactive
    buttons. Suppressed automatically by html[data-swapping] and
-   @media (prefers-reduced-motion: reduce). */
+   @media (prefers-reduced-motion: reduce). The press uses the
+   standalone ``scale`` property, never ``transform``: a button that is
+   itself positioned by ``transform`` (a lone vowel-chart cell centres
+   with ``translate(-50%, -50%)``) would lose its translate while held
+   and jump off its anchor. ``scale`` composes with ``transform``. */
 .seg-btn,
 .feat-btn,
 .panel-clear-btn,
@@ -817,21 +821,21 @@ dialog input[type="text"]:focus-visible {
   user-select: none;
   -webkit-user-select: none;
   -webkit-tap-highlight-color: transparent;
-  transition: transform 65ms cubic-bezier(0.2, 0, 0, 1),
+  transition: scale 65ms cubic-bezier(0.2, 0, 0, 1),
     background-color 80ms ease-out,
     border-color 80ms ease-out,
     color 80ms ease-out;
 }
 .seg-btn:active:not(:disabled),
 .feat-btn:active:not(:disabled) {
-  transform: scale(0.94);
+  scale: 0.94;
 }
 .toolbar button:active:not(:disabled),
 .panel-clear-btn:active:not(:disabled),
 .panel-undo-btn:active:not(:disabled),
 .panel-action-btn:active:not(:disabled),
 .analysis-action-btn:active:not(:disabled) {
-  transform: scale(0.96);
+  scale: 0.96;
 }
 
 /* Narrow-window collapse. 1056px literal is pinned to layout.COLLAPSE_W

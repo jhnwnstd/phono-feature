@@ -411,9 +411,9 @@ function _measureGroupContentWidth(el, btnW, gapPx) {
     if (row && nBtns > 0) {
         const sampleBtn = row.querySelector(".seg-btn");
         const bw = (sampleBtn && sampleBtn.offsetWidth) || btnW;
-        const rowCS = window.getComputedStyle(row);
-        const m = rowCS.display === "grid"
-            ? (row.style.gridTemplateColumns || "").match(/repeat\(\s*(\d+)\s*,/)
+        const gridCols = row.style.gridTemplateColumns || "";
+        const m = gridCols && window.getComputedStyle(row).display === "grid"
+            ? gridCols.match(/repeat\(\s*(\d+)\s*,/)
             : null;
         if (m) {
             const cols = Math.min(nBtns, parseInt(m[1], 10));

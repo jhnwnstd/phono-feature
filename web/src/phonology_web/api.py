@@ -1250,9 +1250,11 @@ def _analyze_features_cached(
 @_translate_engine_errors
 def set_match_mode(mode_str: str) -> str:
     """Toggle the active matching mode. Accepts the wire strings ``"strict"``
-    and ``"wildcard"``; rejects anything else. Clears the analysis caches
-    (results are mode-keyed) and returns the canonical wire string of the new
-    active mode so JS can confirm the round-trip.
+    and ``"wildcard"``; rejects anything else. Returns the canonical wire
+    string of the new active mode so JS can confirm the round-trip.
+
+    Analysis caches are already keyed on ``mode_str``, so flipping modes keeps
+    entries for both modes warm (round-tripping strict <-> wildcard hits cache).
     """
     global _match_mode
     try:
@@ -1265,7 +1267,6 @@ def set_match_mode(mode_str: str) -> str:
             )
         ) from exc
     _match_mode = mode
-    _invalidate_analysis_caches()
     return str(_match_mode)
 
 

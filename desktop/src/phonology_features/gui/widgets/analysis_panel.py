@@ -38,19 +38,28 @@ from phonology_shared.presentation.palette import (
 )
 
 
-def _class_state_stylesheet(class_state: str | ClassState) -> str:
-    """Compose the analysis pane's QTabBar stylesheet with an
-    optional ``QTabBar::tab:first`` override that paints the Class
-    tab green or red per the natural-class verdict. Shared by
-    :py:class:`AnalysisPanel` and :py:class:`AnalysisPeekPopup` so
-    both surfaces show the cue identically; each previously had its
-    own copy and they drifted on theme swaps.
-    """
-    base = f"""
+def _tab_pane_stylesheet() -> str:
+    """The analysis pane's ``QTabWidget::pane`` frame. Theme-dependent
+    only, so it is applied on theme changes and never per verdict."""
+    return f"""
         QTabWidget::pane {{
             border: 1px solid {C["border"]};
             border-radius: 6px;
         }}
+    """
+
+
+def _class_state_stylesheet(class_state: str | ClassState) -> str:
+    """Compose the analysis pane's QTabBar stylesheet with an
+    optional ``QTabBar::tab:first`` override that paints the Class
+    tab green or red per the natural-class verdict.
+
+    Applied to the QTabBar itself, not the QTabWidget: a sheet on the
+    QTabWidget re-polishes every descendant (the three QTextEdits,
+    their viewports and scroll bars) whenever the verdict flips,
+    while the tab bar has no children to cascade into.
+    """
+    base = f"""
         QTabBar::tab {{
             background: {C["bg"]};
             color: {C["text_dim"]};
@@ -168,6 +177,9 @@ class AnalysisPanel(QWidget):
         mono_font.setFamilies(MONO_FAMILIES)
         mono_font.setPointSize(10)
         self.tabs = QTabWidget(self)
+        tab_bar = self.tabs.tabBar()
+        assert tab_bar is not None
+        self._tab_bar = tab_bar
         self._tab_class = _CopyableTextEdit(self.tabs)
         self._tab_features = _CopyableTextEdit(self.tabs)
         self._tab_contrasts = _CopyableTextEdit(self.tabs)
@@ -237,7 +249,8 @@ class AnalysisPanel(QWidget):
             """ + scrollbar_style()
         for tab in (self._tab_class, self._tab_features, self._tab_contrasts):
             set_css(tab, text_edit_css)
-        set_css(self.tabs, _class_state_stylesheet(self._class_state))
+        set_css(self.tabs, _tab_pane_stylesheet())
+        set_css(self._tab_bar, _class_state_stylesheet(self._class_state))
         set_css(self._actions_bar, "background: transparent;")
         set_css(
             self.copy_btn,
@@ -339,7 +352,7 @@ class AnalysisPanel(QWidget):
         if coerced is self._class_state:
             return
         self._class_state = coerced
-        set_css(self.tabs, _class_state_stylesheet(coerced))
+        set_css(self._tab_bar, _class_state_stylesheet(coerced))
 
     def clear(self) -> None:
         """Canonical full-reset sink. Any new display cue added later

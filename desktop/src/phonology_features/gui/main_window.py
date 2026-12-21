@@ -268,12 +268,16 @@ class MainWindow(QMainWindow):
         # Seed the application palette so QMainWindow and system
         # dialogs pick up C['bg'] without a per-window stylesheet.
         apply_app_palette()
-        # 16 ms debounce (1 frame) for selection-change analysis: crisp
-        # single-click response while still batching rapid multi-click
-        # bursts into one engine pass.
+        # Zero-interval coalescing timer for selection-change analysis.
+        # It fires once the event queue is drained, so input that is
+        # already queued (a burst of clicks the GUI thread was too busy
+        # to take one at a time) still collapses into one engine pass,
+        # and the button's own state repaint lands first. A nonzero
+        # interval only added fixed latency: human clicks arrive far
+        # more than a frame apart, so it practically never merged any.
         self._debounce = QTimer(self)
         self._debounce.setSingleShot(True)
-        self._debounce.setInterval(16)
+        self._debounce.setInterval(0)
         self._debounce.timeout.connect(self._run_pending_update)
         # Theme controller built before ``_build_ui`` because the
         # toolbar wires its toggle into the theme button click signal.
@@ -1862,7 +1866,7 @@ class MainWindow(QMainWindow):
             self._set_mode(Mode.FEAT_TO_SEG)
         return False
 
-    # State changes are immediate; analysis is debounced via _debounce.
+    # State changes are immediate; analysis is deferred via _debounce.
     def _on_segment_clicked(self, segment: str, checked: bool) -> None:
         # Selection is keyed by the GLYPH; the display fans out to every
         # placement (a multi-membership consonant has one button per
@@ -1992,15 +1996,16 @@ class MainWindow(QMainWindow):
         # the same restore loop a SEG↔FEAT switch uses, mirroring the
         # web, which keeps the query across a strict↔wildcard toggle.
         saved_query = dict(self._selected_features)
-        with self._batched_updates():
-            self._populate_features()
-            self._apply_feature_density()
-            self._mode_ctrl.apply_row_interactivity()
-            self._mode_ctrl.restore_feature_selection(saved_query)
-            self._run_pending_update()
+        self._populate_features()
+        self._apply_feature_density()
+        self._mode_ctrl.apply_row_interactivity()
+        self._mode_ctrl.restore_feature_selection(saved_query)
+        self._run_pending_update()
         # Wildcard mode can surface extra feature rows, so refit pane
-        # minimums after rebuilding.
-        self._geom.fit_to_content()
+        # minimums after rebuilding. Deferred one tick (like the
+        # inventory-swap path) so the rebuilt rows' layout requests are
+        # processed before the fit measures their size hints.
+        QTimer.singleShot(0, self._geom.fit_to_content)
 
     def _analysis_spec_rows_per_col(self) -> int:
         """How many minimal-spec rows the Class tab shows before it must
@@ -2112,11 +2117,10 @@ class MainWindow(QMainWindow):
         self._mode_ctrl.mode = saved_mode
         self._mode_ctrl.saved_seg_state = list(saved_segs)
         self._mode_ctrl.saved_feat_state = dict(saved_feats)
-        with self._batched_updates():
-            self._mode_ctrl.apply_panel_chrome()
-            self._mode_ctrl.apply_row_interactivity()
-            self._mode_ctrl.restore_segment_selection()
-            self._mode_ctrl.restore_feature_selection()
+        self._mode_ctrl.apply_panel_chrome()
+        self._mode_ctrl.apply_row_interactivity()
+        self._mode_ctrl.restore_segment_selection()
+        self._mode_ctrl.restore_feature_selection()
         self._run_pending_update()
 
     def _apply_analysis_tabs(

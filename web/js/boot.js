@@ -22,6 +22,7 @@ import {
     printResourceSummary,
     setLoadingStatus,
     setStatus,
+    waitForNextPaint,
     withTimeout,
 } from "./infra.js";
 import {
@@ -84,28 +85,6 @@ function loadPyodideScript() {
         };
         s.onerror = () => reject(new Error("pyodide.js failed to load"));
         document.head.appendChild(s);
-    });
-}
-
-/** Wait for one paint commit (two rAF ticks) capped at 32 ms so
- *  backgrounded tabs do not stall before synchronous pyimport. */
-function waitForNextPaint() {
-    return new Promise((resolve) => {
-        let done = false;
-        const finish = () => {
-            if (done) return;
-            done = true;
-            resolve();
-        };
-        const timer = setTimeout(finish, 32);
-        if ("requestAnimationFrame" in window) {
-            window.requestAnimationFrame(() => {
-                window.requestAnimationFrame(() => {
-                    clearTimeout(timer);
-                    finish();
-                });
-            });
-        }
     });
 }
 

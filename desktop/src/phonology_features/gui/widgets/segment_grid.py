@@ -120,13 +120,19 @@ class SegmentGridWidget(QWidget):
     ) -> None:
         """Replace all content.
 
-        Old buttons are detached (not destroyed) since they belong to
-        the caller's pool. Headers are recreated each swap.
+        Old buttons the new groups do not reuse are detached (not
+        destroyed) since they belong to the caller's pool. Reused
+        buttons keep this widget as their parent: a reparent costs a
+        full style re-polish per button, which is most of a swap's
+        relayout when the two inventories share common segments.
+        Headers are recreated each swap.
         """
         while self._grid.count():
             self._grid.takeAt(0)
+        kept = {id(btn) for btn in buttons.values()}
         for btn in self._buttons.values():
-            btn.setParent(None)
+            if id(btn) not in kept:
+                btn.setParent(None)
         for hdr in self._headers:
             hdr.deleteLater()
         self._headers.clear()

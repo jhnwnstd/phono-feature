@@ -438,6 +438,7 @@ export function _buildVowelChart(chart) {
         const radiusFrac = CHART_STYLE.silhouette_corner_radius_frac;
         let lastPolyW = -1;
         let lastPolyH = -1;
+        let cachedInsetPx = null;
         const refreshPolygon = () => {
             // ``dataEl`` may be detached (inventory swap between rAF
             // and firing) or unmeasured yet (clientWidth 0 before
@@ -454,11 +455,14 @@ export function _buildVowelChart(chart) {
             lastPolyW = dw;
             lastPolyH = dh;
             const silAdj = _silhouetteForDataWidth(sil, dw);
-            const insetPx = parseFloat(
-                getComputedStyle(dataEl).getPropertyValue(
-                    "--vowel-silhouette-inset",
-                ),
-            ) || 0;
+            if (cachedInsetPx === null) {
+                cachedInsetPx = parseFloat(
+                    getComputedStyle(dataEl).getPropertyValue(
+                        "--vowel-silhouette-inset",
+                    ),
+                ) || 0;
+            }
+            const insetPx = cachedInsetPx;
             const silDraw = _insetSilhouetteForDraw(silAdj, dw, dh, insetPx);
             _updateSilhouettePolygons({
                 dataEl, outlinePoly, shape, radiusFrac,
@@ -775,21 +779,30 @@ function _buildVowelCellStack(segs, slotNorm) {
 function _refreshVowelStackClamp(dataEl) {
     const dh = dataEl.clientHeight || 0;
     if (dh <= 0) return;
-    const minH = CHART_STYLE.vowel_btn_min_h_px;
-    const denseThreshold = CHART_STYLE.vowel_cell_dense_threshold;
-    const ultraThreshold = CHART_STYLE.vowel_cell_ultra_threshold;
-    const styles = getComputedStyle(dataEl);
-    const readPx = (name, fallback) => {
-        const v = parseFloat(styles.getPropertyValue(name));
-        return Number.isFinite(v) ? v : fallback;
-    };
-    const segBtnH = readPx("--seg-btn-h", 26);
-    const denseH = readPx("--vowel-cell-dense-h", segBtnH - 4);
-    const ultraH = readPx("--vowel-cell-ultra-h", segBtnH - 8);
-    const gap = readPx("--vowel-cell-stack-gap", 1);
     const stacks = dataEl.querySelectorAll(
         ".vowel-chart-cell-stack[data-slot-norm]",
     );
+    if (stacks.length === 0) return;
+    const minH = CHART_STYLE.vowel_btn_min_h_px;
+    const denseThreshold = CHART_STYLE.vowel_cell_dense_threshold;
+    const ultraThreshold = CHART_STYLE.vowel_cell_ultra_threshold;
+    let tokens = dataEl._stackTokens;
+    if (!tokens) {
+        const styles = getComputedStyle(dataEl);
+        const readPx = (name, fallback) => {
+            const v = parseFloat(styles.getPropertyValue(name));
+            return Number.isFinite(v) ? v : fallback;
+        };
+        const segBtnH = readPx("--seg-btn-h", 26);
+        tokens = {
+            segBtnH,
+            denseH: readPx("--vowel-cell-dense-h", segBtnH - 4),
+            ultraH: readPx("--vowel-cell-ultra-h", segBtnH - 8),
+            gap: readPx("--vowel-cell-stack-gap", 1),
+        };
+        dataEl._stackTokens = tokens;
+    }
+    const { segBtnH, denseH, ultraH, gap } = tokens;
     for (const cell of stacks) {
         const slotNorm = parseFloat(cell.dataset.slotNorm);
         const depth = parseInt(cell.dataset.stackDepth, 10);
