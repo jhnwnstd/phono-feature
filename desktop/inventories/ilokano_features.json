@@ -1,6 +1,13 @@
 {
   "metadata": {
-    "name": "Ilokano phoneme inventory"
+    "name": "Ilokano phoneme inventory",
+    "notes": {
+      "variety": "Standard Ilokano (Northern-oriented)",
+      "caveats": [
+        "/ɯ/ reflects the native high back/central unrounded vowel written ⟨e⟩ in northern varieties (often centralized [ɨ] or [ə] in other descriptions).",
+        "/e, o, t͡ʃ, d͡ʒ/ are included as established loanword phonemes."
+      ]
+    }
   },
   "features": [
     "Syllabic",

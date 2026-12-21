@@ -1,6 +1,13 @@
 {
   "metadata": {
-    "name": "Lango phoneme inventory"
+    "name": "Lango phoneme inventory",
+    "notes": {
+      "variety": "Lango (after Noonan 1992)",
+      "caveats": [
+        "Uses [±Tense] from the 28-feature template as a proxy for Lango [±ATR] vowel harmony.",
+        "/ə/ represents the [+ATR] harmonic counterpart of [-ATR] /a/. Palatal stops are transcribed here as /t͡ɕ, d͡ʑ/ (often /c, ɟ/)."
+      ]
+    }
   },
   "features": [
     "Syllabic",

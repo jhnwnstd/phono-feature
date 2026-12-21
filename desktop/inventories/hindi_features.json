@@ -5,7 +5,8 @@
       "variety": "Standard Hindi / Hindustani reference with Hindi-oriented labels",
       "caveats": [
         "Hindi and Urdu are highly overlapping in phonology.",
-        "Loan phonemes such as /f z ʃ/ are included because they are established in many descriptions."
+        "Loan phonemes such as /f z ʃ/ are included because they are established in many descriptions.",
+        "/ʂ/ (Sanskrit loan, often merged with /ʃ/) and /æː/ (English loan) are included alongside native vowels and consonants; Perso-Arabic /q, x, ɣ/ are omitted."
       ]
     }
   },
@@ -984,7 +985,7 @@
     },
     "ʋ": {
       "Syllabic": "-",
-      "Consonantal": "-",
+      "Consonantal": "+",
       "Sonorant": "+",
       "Approximant": "+",
       "Continuant": "+",
@@ -1080,7 +1081,7 @@
       "Consonantal": "+",
       "Sonorant": "+",
       "Approximant": "+",
-      "Continuant": "-",
+      "Continuant": "+",
       "DelRel": "0",
       "Nasal": "-",
       "Lateral": "-",
@@ -1111,7 +1112,7 @@
       "Consonantal": "+",
       "Sonorant": "+",
       "Approximant": "+",
-      "Continuant": "-",
+      "Continuant": "+",
       "DelRel": "0",
       "Nasal": "-",
       "Lateral": "-",

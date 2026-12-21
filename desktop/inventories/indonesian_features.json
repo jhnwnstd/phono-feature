@@ -1,6 +1,13 @@
 {
   "metadata": {
-    "name": "Indonesian phoneme inventory"
+    "name": "Indonesian phoneme inventory",
+    "notes": {
+      "variety": "Standard Indonesian (core native inventory)",
+      "caveats": [
+        "Standard Indonesian ⟨c, j⟩ are postalveolar /t͡ʃ, d͡ʒ/ (alveolo-palatal realizations are regional or allophonic).",
+        "Loanword fricatives /f, z, ʃ, x/ are omitted in this core set."
+      ]
+    }
   },
   "features": [
     "Syllabic",
@@ -93,7 +100,7 @@
       "Back": "0",
       "Tense": "0"
     },
-    "t͡ɕ": {
+    "t͡ʃ": {
       "Syllabic": "-",
       "Stress": "-",
       "Long": "-",
@@ -116,7 +123,7 @@
       "Distributed": "+",
       "Strident": "+",
       "Lateral": "-",
-      "DORSAL": "+",
+      "DORSAL": "-",
       "High": "+",
       "Low": "-",
       "Front": "+",
@@ -243,7 +250,7 @@
       "Back": "0",
       "Tense": "0"
     },
-    "d͡ʑ": {
+    "d͡ʒ": {
       "Syllabic": "-",
       "Stress": "-",
       "Long": "-",
@@ -266,7 +273,7 @@
       "Distributed": "+",
       "Strident": "+",
       "Lateral": "-",
-      "DORSAL": "+",
+      "DORSAL": "-",
       "High": "+",
       "Low": "-",
       "Front": "+",

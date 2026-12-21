@@ -12,7 +12,6 @@
       "v",
       "θ",
       "ð",
-      "ʍ",
       "h"
     ],
     "Lateral Approximants": [
@@ -33,6 +32,7 @@
     ],
     "Semivowels": [
       "j",
+      "ʍ",
       "w"
     ],
     "Sibilants": [
@@ -291,6 +291,9 @@
       "d͡ʒ",
       "d͡ʒʱ"
     ],
+    "Central Approximants": [
+      "ʋ"
+    ],
     "Fricatives": [
       "f",
       "ɦ"
@@ -324,7 +327,6 @@
       "ɡʱ"
     ],
     "Semivowels": [
-      "ʋ",
       "j"
     ],
     "Sibilants": [
@@ -398,8 +400,8 @@
   },
   "indonesian_features.json": {
     "Affricates": [
-      "t͡ɕ",
-      "d͡ʑ"
+      "t͡ʃ",
+      "d͡ʒ"
     ],
     "Fricatives": [
       "s",
@@ -854,8 +856,8 @@
   },
   "tobabatak_features.json": {
     "Affricates": [
-      "t͡ʃ",
-      "d͡ʒ"
+      "t͡ɕ",
+      "d͡ʑ"
     ],
     "Fricatives": [
       "s",

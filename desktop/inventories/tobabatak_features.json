@@ -1,6 +1,12 @@
 {
   "metadata": {
-    "name": "Toba Batak phoneme inventory"
+    "name": "Toba Batak phoneme inventory",
+    "notes": {
+      "variety": "Toba Batak",
+      "caveats": [
+        "Native palatal affricates/stops are represented as alveolo-palatal /t͡ɕ, d͡ʑ/ (postalveolar [t͡ʃ, d͡ʒ] occur chiefly in Indonesian/English loans)."
+      ]
+    }
   },
   "features": [
     "Syllabic",
@@ -213,7 +219,7 @@
       "Back": "0",
       "Tense": "0"
     },
-    "t͡ʃ": {
+    "t͡ɕ": {
       "Syllabic": "-",
       "Stress": "-",
       "Long": "-",
@@ -236,14 +242,14 @@
       "Distributed": "+",
       "Strident": "+",
       "Lateral": "-",
-      "DORSAL": "-",
+      "DORSAL": "+",
       "High": "0",
       "Low": "0",
       "Front": "0",
       "Back": "0",
       "Tense": "0"
     },
-    "d͡ʒ": {
+    "d͡ʑ": {
       "Syllabic": "-",
       "Stress": "-",
       "Long": "-",
@@ -266,7 +272,7 @@
       "Distributed": "+",
       "Strident": "+",
       "Lateral": "-",
-      "DORSAL": "-",
+      "DORSAL": "+",
       "High": "0",
       "Low": "0",
       "Front": "0",

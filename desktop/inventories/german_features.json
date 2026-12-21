@@ -92,6 +92,14 @@
         "Back": "-",
         "Tense": "-"
       }
+    },
+    "notes": {
+      "variety": "Standard German (core inventory)",
+      "caveats": [
+        "/ɑ, ɑː/ represent the open vowel broadly written /a, aː/ (phonetically central [ä, äː] in standard varieties).",
+        "Both [ç] and [x] are included despite their classic allophonic distribution (marginal contrast before -chen).",
+        "Predictable onset/hiatus glottal stop [ʔ] and unstressed schwa [ə] are omitted; loan phoneme /ʒ/ is omitted."
+      ]
     }
   },
   "features": [

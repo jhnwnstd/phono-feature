@@ -1,6 +1,13 @@
 {
   "metadata": {
-    "name": "Japanese phoneme inventory"
+    "name": "Japanese phoneme inventory",
+    "notes": {
+      "variety": "Standard Tokyo Japanese (expanded surface-oriented phonemic set)",
+      "caveats": [
+        "Follows an expanded inventory in the Vance (2008) tradition that lists loanword-supported /t͡s, t͡ɕ, d͡ʑ, ɕ, ɸ/ alongside native phonemes.",
+        "/ç/ (allophone of /h/ before /i, j/) and /ŋ/ (conservative intervocalic allophone of /ɡ/) are included for descriptive completeness."
+      ]
+    }
   },
   "features": [
     "Syllabic",
@@ -262,7 +269,7 @@
       "Round": "-",
       "Labiodental": "-",
       "CORONAL": "+",
-      "Anterior": "+",
+      "Anterior": "-",
       "Distributed": "+",
       "Strident": "+",
       "Lateral": "-",
@@ -292,7 +299,7 @@
       "Round": "-",
       "Labiodental": "-",
       "CORONAL": "+",
-      "Anterior": "+",
+      "Anterior": "-",
       "Distributed": "+",
       "Strident": "+",
       "Lateral": "-",
@@ -382,7 +389,7 @@
       "Round": "-",
       "Labiodental": "-",
       "CORONAL": "+",
-      "Anterior": "+",
+      "Anterior": "-",
       "Distributed": "+",
       "Strident": "+",
       "Lateral": "-",

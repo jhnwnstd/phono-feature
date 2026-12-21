@@ -1,6 +1,13 @@
 {
   "metadata": {
-    "name": "Turkish phoneme inventory"
+    "name": "Turkish phoneme inventory",
+    "notes": {
+      "variety": "Standard Istanbul Turkish",
+      "caveats": [
+        "/t, d, s, z/ are coded [+Distributed] reflecting their laminal dental/dento-alveolar articulation; /n/ is coded [-Distributed] (commonly apical).",
+        "/ɑ/ represents the low back-harmonizing vowel (broadly written /a/ in many descriptions)."
+      ]
+    }
   },
   "features": [
     "Syllabic",
@@ -533,7 +540,7 @@
       "Labiodental": "-",
       "CORONAL": "+",
       "Anterior": "+",
-      "Distributed": "+",
+      "Distributed": "-",
       "Strident": "-",
       "Lateral": "-",
       "DORSAL": "-",
